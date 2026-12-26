@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Verbum Studio — Bible Study &amp; Sermon Maker</title>
+  <meta name="description" content="Bible study desk with commentaries, Strong's concordance, sermon drafting, and instant PDF export." />
+  <meta name="theme-color" content="#7c2d12" id="themeColorMeta" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Verbum Studio" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- TOP NAVIGATION BAR -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand" data-nav="study" role="button" tabindex="0">
+        <div class="brand-crest" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+            <line x1="12" y1="6.5" x2="12" y2="13.5"></line>
+            <line x1="9.2" y1="9.2" x2="14.8" y2="9.2"></line>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-title">Verbum Studio</span>
+          <span class="brand-sub">Bible Study &amp; Sermon Maker</span>
+        </div>
+      </div>
+
+      <form class="global-search" id="globalSearchForm" autocomplete="off">
+        <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+        </svg>
+        <input id="globalSearchInput" type="text" placeholder="Search word, verse, or type topic &amp; press Enter to draft sermon..." />
+        <button type="submit" class="btn-draft-mini" title="Draft a Sermon">Draft</button>
+      </form>
+
+      <div class="topbar-actions">
+        <div class="font-controls" title="Adjust reading size">
+          <button id="fontDecBtn" class="icon-btn" type="button" aria-label="Decrease text size">A-</button>
+          <button id="fontIncBtn" class="icon-btn" type="button" aria-label="Increase text size">A+</button>
+        </div>
+        <button id="themeToggleBtn" class="icon-btn" type="button" title="Toggle Evening Study (Dark) theme" aria-label="Toggle theme">
+          <svg id="themeIcon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- PRIMARY TABS -->
+    <nav class="main-nav" aria-label="Primary Workspace">
+      <button class="nav-tab active" data-tab="study" type="button">
+        <span>Bible Study</span>
+      </button>
+      <button class="nav-tab" data-tab="concordance" type="button">
+        <span>Concordance</span>
+      </button>
+      <button class="nav-tab" data-tab="sermon" type="button">
+        <span>Sermon Maker</span>
+      </button>
+      <button class="nav-tab" data-tab="library" type="button">
+        <span>My Library</span>
+        <span class="nav-count" id="libraryCountBadge">0</span>
+      </button>
+      <button class="nav-tab" data-tab="sources" type="button">
+        <span>Sources &amp; Import</span>
+      </button>
+    </nav>
+  </header>
+
+  <!-- MAIN WORKSPACE CONTAINER -->
+  <main class="workspace">
+
+    <!-- ==================== TAB 1: BIBLE STUDY ==================== -->
+    <section id="tab-study" class="tab-panel active">
+      <div class="mobile-study-bar" aria-label="Mobile Study Controls">
+        <button id="openBooksDrawerBtn" class="btn-secondary-sm" type="button">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
+          Books
+        </button>
+        <button id="openCommentaryDrawerBtn" class="btn-secondary-sm" type="button">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
+          Commentaries
+        </button>
+      </div>
+      <div class="study-layout">
+        <!-- LEFT SIDEBAR: 66 BOOKS -->
+        <aside id="studySidebar" class="study-sidebar card">
+          <div class="panel-header">
+            <h3>Scripture Index</h3>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span class="pill-subtle">66 Books</span>
+              <button id="closeBooksDrawerBtn" class="icon-btn-sm mobile-only-close" type="button" aria-label="Close books">&times;</button>
+            </div>
+          </div>
+          <div class="sidebar-filter">
+            <input id="bookSearchInput" type="text" placeholder="Filter book..." />
+            <div class="segmented" id="testamentFilter">
+              <button type="button" data-val="ALL" class="active">All</button>
+              <button type="button" data-val="OT">OT</button>
+              <button type="button" data-val="NT">NT</button>
+            </div>
+          </div>
+          <div id="bookList" class="book-list"></div>
+        </aside>
+
+        <!-- CENTER COLUMN: BIBLE READER -->
+        <section class="study-reader card">
+          <div class="reader-toolbar">
+            <div class="reader-title-group">
+              <button id="prevChapterBtn" class="icon-btn-sm" type="button" title="Previous Chapter">&larr;</button>
+              <div>
+                <h2 id="readerBookHeading">Psalms 23</h2>
+                <p id="readerBookMeta" class="reader-meta">David, Asaph, et al. &bull; Poetry &amp; Wisdom</p>
+              </div>
+              <button id="nextChapterBtn" class="icon-btn-sm" type="button" title="Next Chapter">&rarr;</button>
+            </div>
+            <div class="reader-controls">
+              <select id="translationSelect" aria-label="Bible Translation">
+                <option value="KJV">KJV (Public Domain)</option>
+                <option value="NIV">NIV (Import / Licensed Slot)</option>
+                <option value="PARALLEL">Parallel: KJV + NIV</option>
+              </select>
+              <button id="draftFromChapterBtn" class="btn-secondary-sm" type="button" title="Draft a sermon from this passage">
+                Draft Sermon
+              </button>
+            </div>
+          </div>
+
+          <div id="chapterPickerStrip" class="chapter-strip"></div>
+
+          <div id="translationNotice" class="inline-notice hidden"></div>
+
+          <div id="readerBody" class="reader-body"></div>
+
+          <!-- Verse Quick-Action Popover Bar -->
+          <div id="verseActionBar" class="verse-action-bar hidden">
+            <span id="verseActionRef" class="verse-action-ref">Psalm 23:1</span>
+            <div class="hl-swatches" title="Highlight verse">
+              <button class="swatch gold" data-hl="gold" type="button" aria-label="Highlight gold"></button>
+              <button class="swatch sage" data-hl="sage" type="button" aria-label="Highlight green"></button>
+              <button class="swatch sky" data-hl="sky" type="button" aria-label="Highlight blue"></button>
+              <button class="swatch rose" data-hl="rose" type="button" aria-label="Highlight rose"></button>
+              <button class="swatch clear" data-hl="none" type="button" title="Clear highlight">&times;</button>
+            </div>
+            <button id="verseBookmarkBtn" class="btn-chip" type="button">Bookmark</button>
+            <button id="verseNoteBtn" class="btn-chip" type="button">Add Note</button>
+            <button id="verseDraftBtn" class="btn-chip accent" type="button">Draft Sermon</button>
+          </div>
+        </section>
+
+        <!-- RIGHT COLUMN: COMMENTARY & CONCORDANCE DESK -->
+        <aside id="studyCommentary" class="study-commentary card">
+          <div class="drawer-handle-row mobile-only-close">
+            <span class="drawer-handle" aria-hidden="true"></span>
+            <button id="closeCommentaryDrawerBtn" class="icon-btn-sm" type="button" aria-label="Close commentary">&times;</button>
+          </div>
+          <div class="commentary-tabs" id="commentaryTabs">
+            <button class="c-tab active" data-ctab="jfb" type="button">JFB</button>
+            <button class="c-tab" data-ctab="matthewHenry" type="button">Matthew Henry</button>
+            <button class="c-tab" data-ctab="macarthur" type="button">MacArthur</button>
+            <button class="c-tab" data-ctab="expositors" type="button">Expositor’s</button>
+            <button class="c-tab" data-ctab="concordance" type="button">Concordance</button>
+            <button class="c-tab" data-ctab="notes" type="button">My Notes</button>
+          </div>
+          <div id="commentaryContent" class="commentary-content"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: CONCORDANCE ==================== -->
+    <section id="tab-concordance" class="tab-panel">
+      <div class="page-header">
+        <div>
+          <h1>Bible Concordance &amp; Strong’s Lexicon</h1>
+          <p class="muted">Search English words, Hebrew/Greek transliterations, or Strong’s numbers across the bundled Scripture corpus and core lexical index.</p>
+        </div>
+        <button id="concDraftBtn" class="btn-primary" type="button">Draft Sermon on Search Term</button>
+      </div>
+
+      <div class="concordance-controls card">
+        <div class="conc-search-row">
+          <input id="concSearchInput" type="text" placeholder="Try: grace, agape, chesed, G5485, shalom, fear, peace, forgive, shepherd..." />
+          <button id="concSearchBtn" class="btn-primary" type="button">Search</button>
+          <button id="concClearBtn" class="btn-ghost" type="button">Clear</button>
+        </div>
+        <div class="conc-filter-row">
+          <div class="filter-pills" id="concFilters">
+            <button type="button" data-filter="ALL" class="active">All Entries</button>
+            <button type="button" data-filter="Hebrew">Hebrew (OT)</button>
+            <button type="button" data-filter="Greek">Greek (NT)</button>
+            <button type="button" data-filter="OT">OT Verses</button>
+            <button type="button" data-filter="NT">NT Verses</button>
+          </div>
+          <span id="concStats" class="muted-sm"></span>
+        </div>
+      </div>
+
+      <div class="conc-grid">
+        <div>
+          <h3 class="section-label">Lexical Entries (Strong’s-Style Index)</h3>
+          <div id="concLexiconList" class="lexicon-list"></div>
+        </div>
+        <div>
+          <div class="card dist-card">
+            <h3 class="section-label">Corpus Verse Distribution</h3>
+            <div id="concDistribution"></div>
+          </div>
+          <h3 class="section-label" style="margin-top: 16px;">Matching Scripture Verses</h3>
+          <div id="concVerseResults" class="conc-verse-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: SERMON MAKER ==================== -->
+    <section id="tab-sermon" class="tab-panel">
+      <div class="sermon-layout">
+        <!-- LEFT: DRAFTING STUDIO CONTROLS -->
+        <aside class="sermon-controls card">
+          <div class="panel-header">
+            <h3>Sermon Drafting Studio</h3>
+            <span id="engineModeBadge" class="pill-subtle">Offline Engine</span>
+          </div>
+
+          <label class="field-label" for="sermonQueryInput">Word, Phrase, or Topic</label>
+          <textarea id="sermonQueryInput" rows="2" placeholder="e.g. grace, fear not, forgiveness, faith in trials, Psalm 23, the good shepherd..."></textarea>
+
+          <div class="quick-topics" id="quickTopicChips">
+            <button type="button" data-topic="grace">Grace</button>
+            <button type="button" data-topic="fear not">Fear Not</button>
+            <button type="button" data-topic="forgiveness">Forgiveness</button>
+            <button type="button" data-topic="faith">Faith</button>
+            <button type="button" data-topic="peace">Peace</button>
+            <button type="button" data-topic="love">Love</button>
+            <button type="button" data-topic="hope">Hope</button>
+            <button type="button" data-topic="prayer">Prayer</button>
+            <button type="button" data-topic="trials">Trials</button>
+            <button type="button" data-topic="humility">Humility</button>
+            <button type="button" data-topic="good shepherd">Shepherd</button>
+            <button type="button" data-topic="salvation">Gospel</button>
+          </div>
+
+          <div class="form-grid-2">
+            <div>
+              <label class="field-label" for="sermonStyleSelect">Style</label>
+              <select id="sermonStyleSelect">
+                <option value="Expository">Expository</option>
+                <option value="Topical">Topical</option>
+                <option value="Textual">Textual</option>
+                <option value="Devotional">Devotional</option>
+                <option value="Small Group">Small Group</option>
+                <option value="Youth">Youth / Young Adults</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="sermonLengthSelect">Length</label>
+              <select id="sermonLengthSelect">
+                <option value="devotional">Short (5–10 min)</option>
+                <option value="standard" selected>Standard (25–30 min)</option>
+                <option value="deep">Deep Study (40–45 min)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div>
+              <label class="field-label" for="sermonAudienceSelect">Audience</label>
+              <select id="sermonAudienceSelect">
+                <option value="General Congregation">General Congregation</option>
+                <option value="New Believers">New Believers</option>
+                <option value="Small Group">Small Group</option>
+                <option value="Youth &amp; Young Adults">Youth &amp; Young Adults</option>
+                <option value="Ministry Leaders">Ministry Leaders</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="sermonToneSelect">Tone</label>
+              <select id="sermonToneSelect">
+                <option value="Warm &amp; Pastoral">Warm &amp; Pastoral</option>
+                <option value="Scholarly &amp; Expository">Scholarly &amp; Expository</option>
+                <option value="Evangelistic &amp; Urgent">Evangelistic &amp; Urgent</option>
+                <option value="Reflective &amp; Contemplative">Reflective</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div>
+              <label class="field-label" for="sermonPreacherInput">Preacher / Author</label>
+              <input id="sermonPreacherInput" type="text" placeholder="Optional name" />
+            </div>
+            <div>
+              <label class="field-label" for="sermonSeriesInput">Series Title</label>
+              <input id="sermonSeriesInput" type="text" placeholder="Optional series" />
+            </div>
+          </div>
+
+          <div class="checkbox-group">
+            <label><input type="checkbox" id="optWordStudy" checked /> Include Hebrew / Greek Word Study</label>
+            <label><input type="checkbox" id="optCommentaries" checked /> Include Commentary Perspectives</label>
+            <label><input type="checkbox" id="optIllustrations" checked /> Include Illustration</label>
+            <label><input type="checkbox" id="optQuestions" checked /> Include Discussion Questions</label>
+            <label><input type="checkbox" id="optPrayer" checked /> Include Closing Prayer</label>
+          </div>
+
+          <div class="draft-btn-row">
+            <button id="generateSermonBtn" class="btn-primary full-width" type="button">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+              </svg>
+              Draft Sermon
+            </button>
+            <button id="generateWithAIBtn" class="btn-secondary full-width hidden" type="button">
+              Enhance with Configured AI
+            </button>
+          </div>
+          <p class="helper-note">Works 100% offline using curated Scripture, Strong’s concordance &amp; commentaries. All manuscript fields on the right are editable before downloading PDF.</p>
+        </aside>
+
+        <!-- RIGHT: LIVE MANUSCRIPT PREVIEW & PDF STUDIO -->
+        <section class="sermon-preview-wrap">
+          <div class="manuscript-toolbar card">
+            <div class="ms-toolbar-left">
+              <button id="downloadPdfBtn" class="btn-primary" type="button">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="7 10 12 15 17 10"></polyline>
+                  <line x1="12" y1="15" x2="12" y2="3"></line>
+                </svg>
+                Download PDF
+              </button>
+              <button id="printSermonBtn" class="btn-secondary" type="button">Print View</button>
+            </div>
+            <div class="ms-toolbar-right">
+              <button id="saveSermonBtn" class="btn-ghost" type="button">Save to Library</button>
+              <button id="exportMdBtn" class="btn-ghost" type="button">Markdown</button>
+              <button id="copySermonBtn" class="btn-ghost" type="button">Copy</button>
+            </div>
+          </div>
+
+          <article id="sermonManuscript" class="manuscript-paper card"></article>
+        </section>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: MY LIBRARY ==================== -->
+    <section id="tab-library" class="tab-panel">
+      <div class="page-header">
+        <div>
+          <h1>My Study Library</h1>
+          <p class="muted">Saved sermons, bookmarked verses, highlights, and personal notes—stored privately in your browser.</p>
+        </div>
+        <div class="header-btn-group">
+          <button id="backupLibraryBtn" class="btn-secondary" type="button">Export Backup JSON</button>
+          <label class="btn-ghost file-label">
+            Restore JSON
+            <input id="restoreLibraryInput" type="file" accept=".json" hidden />
+          </label>
+        </div>
+      </div>
+
+      <div class="library-grid">
+        <div class="card">
+          <div class="panel-header">
+            <h3>Saved Sermons</h3>
+            <span id="savedSermonsCount" class="pill-subtle">0</span>
+          </div>
+          <div id="savedSermonsList" class="library-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="panel-header">
+            <h3>Bookmarks &amp; Highlights</h3>
+            <span id="savedBookmarksCount" class="pill-subtle">0</span>
+          </div>
+          <div id="savedBookmarksList" class="library-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="panel-header">
+            <h3>Personal Verse Notes</h3>
+            <span id="savedNotesCount" class="pill-subtle">0</span>
+          </div>
+          <div id="savedNotesList" class="library-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 5: SOURCES & IMPORT ==================== -->
+    <section id="tab-sources" class="tab-panel">
+      <div class="page-header">
+        <div>
+          <h1>Sources, Licensing &amp; Licensed Text Import</h1>
+          <p class="muted">Transparent breakdown of bundled public-domain resources vs. copyrighted works, plus local import tools for your own licensed editions.</p>
+        </div>
+      </div>
+
+      <div class="card install-mobile-card" id="installMobileCard">
+        <div>
+          <h3 style="margin:0 0 4px;font-family:var(--font-serif);font-size:1.12rem;">Install on iOS &amp; Android</h3>
+          <p class="muted-sm" id="installHintText">Add <strong>Verbum Studio</strong> to your home screen for full-screen offline use: on <strong>iPhone/iPad (Safari)</strong> tap <em>Share &rarr; Add to Home Screen</em>; on <strong>Android (Chrome)</strong> tap <em>Install App</em> below (or menu &rarr; <em>Install app</em>).</p>
+        </div>
+        <button id="installPwaBtn" class="btn-primary hidden" type="button">Install App</button>
+      </div>
+
+      <div class="card table-card">
+        <table class="sources-table">
+          <thead>
+            <tr>
+              <th>Requested Resource</th>
+              <th>Copyright Status</th>
+              <th>Included Out of the Box</th>
+              <th>How to Expand</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Bible Text — NIV</strong><br><span class="muted-sm">New International Version (Biblica)</span></td>
+              <td><span class="badge-licensed">Copyrighted</span></td>
+              <td>Dedicated <strong>NIV Slot</strong> + <strong>Public Domain KJV</strong> corpus (50+ core chapters offline) + online KJV/WEB chapter fetch.</td>
+              <td>Import your licensed NIV JSON below, add an API.Bible key, or click BibleGateway deep-links.</td>
+            </tr>
+            <tr>
+              <td><strong>JFB Commentary</strong><br><span class="muted-sm">Jamieson-Fausset-Brown</span></td>
+              <td><span class="badge-pd">Public Domain</span></td>
+              <td>Curated concise exegetical &amp; historical summaries for core study chapters.</td>
+              <td>Import full public-domain JFB JSON locally below to cover all 1,189 chapters.</td>
+            </tr>
+            <tr>
+              <td><strong>Matthew Henry Commentary</strong><br><span class="muted-sm">Complete / Concise Edition</span></td>
+              <td><span class="badge-pd">Public Domain</span></td>
+              <td>Curated warm pastoral/devotional exposition summaries for core chapters.</td>
+              <td>Import full public-domain Matthew Henry JSON locally below.</td>
+            </tr>
+            <tr>
+              <td><strong>MacArthur Commentary</strong><br><span class="muted-sm">John MacArthur Study Series</span></td>
+              <td><span class="badge-licensed">Copyrighted</span></td>
+              <td><strong>Original copyright-safe expository study synthesis</strong> (no pirated or falsely attributed quotes).</td>
+              <td>Import excerpts from your personally licensed edition into the local MacArthur slot.</td>
+            </tr>
+            <tr>
+              <td><strong>Expositor’s Bible Commentary</strong><br><span class="muted-sm">Zondervan Series (Modern)</span></td>
+              <td><span class="badge-licensed">Copyrighted*</span></td>
+              <td><strong>Original copyright-safe literary/theological synthesis</strong>. (*Note: the 1887–1905 <em>Expositor’s Bible</em> is public domain.)</td>
+              <td>Import your licensed notes locally into the Expositor’s slot below.</td>
+            </tr>
+            <tr>
+              <td><strong>Bible Concordance</strong><br><span class="muted-sm">Strong’s Hebrew &amp; Greek</span></td>
+              <td><span class="badge-pd">Public Domain</span></td>
+              <td>Interactive word search across bundled Scripture + 20 rich Strong’s Hebrew/Greek lexical entries.</td>
+              <td>Automatically expands as you fetch chapters or import additional Bible text!</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="import-grid">
+        <div class="card">
+          <h3>Import Licensed Bible or Commentary (IndexedDB — Local Only)</h3>
+          <p class="muted-sm">Stored privately inside your browser’s <strong>IndexedDB</strong> (handles a full 66-book Bible with no 5 MB cap) and never uploaded anywhere.</p>
+
+          <div class="pdf-import-box">
+            <h4 class="mini-head">Option 1: Direct 2-Column NIV PDF Import</h4>
+            <p class="muted-sm" style="margin-bottom:8px;">Column-aware parser (left column then right column, drop-cap chapters &amp; superscript verses). Requires internet once to load PDF.js, or use <code>tools/convert_2col_bible_pdf.py</code> fully offline.</p>
+            <div class="form-grid-2" style="margin-bottom:8px;">
+              <div>
+                <label class="field-label" for="pdfStartPageInput">Start Page (skip TOC)</label>
+                <input id="pdfStartPageInput" type="number" min="1" value="1" />
+              </div>
+              <div>
+                <label class="field-label" for="pdfTargetSelect">Import Into Slot</label>
+                <select id="pdfTargetSelect">
+                  <option value="niv" selected>NIV Bible Translation</option>
+                </select>
+              </div>
+            </div>
+            <div class="import-actions" style="margin-top:6px;">
+              <label class="btn-primary file-label" id="pdfUploadLabel">
+                Upload 2-Column Bible PDF
+                <input id="pdfBibleFileInput" type="file" accept=".pdf" hidden />
+              </label>
+            </div>
+            <div id="pdfImportProgressWrap" class="progress-wrap hidden">
+              <div class="progress-bar-track"><div id="pdfImportProgressBar" class="progress-bar-fill"></div></div>
+              <div id="pdfImportProgressText" class="muted-sm">Preparing PDF...</div>
+            </div>
+          </div>
+
+          <h4 class="mini-head" style="margin-top:16px;">Option 2: Import JSON Data (from Python Converter or Backup)</h4>
+          <label class="field-label" for="importTargetSelect">Target Slot</label>
+          <select id="importTargetSelect">
+            <option value="niv">NIV Bible Translation</option>
+            <option value="jfb">JFB Commentary</option>
+            <option value="matthewHenry">Matthew Henry Commentary</option>
+            <option value="macarthur">MacArthur Study Notes</option>
+            <option value="expositors">Expositor’s Bible Commentary</option>
+          </select>
+
+          <label class="field-label" for="importJsonArea">Paste JSON Data or Upload File</label>
+          <textarea id="importJsonArea" rows="5" placeholder='{"psa:23": {"1": "The LORD is my shepherd...", "2": "..."}}'></textarea>
+
+          <div class="import-actions">
+            <button id="importApplyBtn" class="btn-primary" type="button">Import JSON</button>
+            <label class="btn-secondary file-label">
+              Choose JSON File
+              <input id="importFileInput" type="file" accept=".json" hidden />
+            </label>
+            <button id="downloadTemplateBtn" class="btn-ghost" type="button">Download Template</button>
+          </div>
+          <div id="importStatusList" class="import-status-list"></div>
+        </div>
+
+        <div class="card">
+          <h3>Optional Online APIs (Bring Your Own Key)</h3>
+          <p class="muted-sm">Leave blank to use Verbum Studio 100% offline. Keys stay strictly inside your browser.</p>
+
+          <h4 class="mini-head">Optional API.Bible (Licensed NIV Access)</h4>
+          <label class="field-label" for="apiBibleKeyInput">API.Bible Key</label>
+          <input id="apiBibleKeyInput" type="password" placeholder="Optional API key from script.api.bible" />
+          <label class="field-label" for="apiBibleIdInput">Bible ID (e.g. NIV ID from your account)</label>
+          <input id="apiBibleIdInput" type="text" placeholder="Optional Bible ID" />
+
+          <h4 class="mini-head" style="margin-top:16px;">Optional AI Sermon Enhancement (OpenAI-Compatible)</h4>
+          <label class="field-label" for="aiEndpointInput">Endpoint URL</label>
+          <input id="aiEndpointInput" type="text" placeholder="https://api.openai.com/v1/chat/completions" />
+          <label class="field-label" for="aiModelInput">Model Name</label>
+          <input id="aiModelInput" type="text" placeholder="gpt-4o-mini" />
+          <label class="field-label" for="aiKeyInput">API Key</label>
+          <input id="aiKeyInput" type="password" placeholder="Optional key (stored locally only)" />
+
+          <div class="import-actions">
+            <button id="saveApiSettingsBtn" class="btn-primary" type="button">Save Settings</button>
+            <button id="clearApiSettingsBtn" class="btn-ghost" type="button">Clear Keys</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL: PERSONAL NOTE EDITOR -->
+  <div id="noteModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="noteModalTitle">
+    <div class="modal card">
+      <div class="panel-header">
+        <h3 id="noteModalTitle">Add Personal Study Note</h3>
+        <button id="closeNoteModalBtn" class="icon-btn-sm" type="button">&times;</button>
+      </div>
+      <p id="noteModalRef" class="muted-sm"></p>
+      <textarea id="noteModalText" rows="5" placeholder="Write observations, cross-references, prayer prompts, or sermon thoughts..."></textarea>
+      <div class="modal-actions">
+        <button id="deleteNoteBtn" class="btn-ghost danger" type="button">Delete</button>
+        <div>
+          <button id="cancelNoteBtn" class="btn-secondary" type="button">Cancel</button>
+          <button id="saveNoteBtn" class="btn-primary" type="button">Save Note</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MOBILE DRAWER BACKDROP -->
+  <div id="drawerBackdrop" class="drawer-backdrop hidden" aria-hidden="true"></div>
+
+  <!-- MOBILE BOTTOM NAVIGATION (iOS / Android) -->
+  <nav class="mobile-bottom-nav" aria-label="Mobile Navigation">
+    <button class="mobile-tab active" data-tab="study" type="button">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
+      <span>Study</span>
+    </button>
+    <button class="mobile-tab" data-tab="concordance" type="button">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+      <span>Search</span>
+    </button>
+    <button class="mobile-tab" data-tab="sermon" type="button">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
+      <span>Sermon</span>
+    </button>
+    <button class="mobile-tab" data-tab="library" type="button">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
+      <span>Library</span>
+      <span class="mobile-badge hidden" id="mobileLibraryBadge">0</span>
+    </button>
+    <button class="mobile-tab" data-tab="sources" type="button">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+      <span>Import</span>
+    </button>
+  </nav>
+
+  <!-- TOAST -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <!-- Classic scripts so double-clicking index.html works seamlessly via file:// -->
+  <script src="data/bible-meta.js"></script>
+  <script src="data/scripture-corpus.js"></script>
+  <script src="data/commentaries.js"></script>
+  <script src="data/concordance.js"></script>
+  <script src="storage-idb.js"></script>
+  <script src="pdf-bible-importer.js"></script>
+  <script src="pdf-generator.js"></script>
+  <script src="sermon-engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

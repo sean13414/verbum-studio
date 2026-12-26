@@ -1,0 +1,1377 @@
+/* Verbum Studio — Interactive Application Controller */
+(function () {
+  'use strict';
+
+  var STORAGE_KEY = 'verbum_studio_state_v1';
+
+  var defaultState = {
+    theme: 'light',
+    readerSize: 17,
+    translation: 'KJV',
+    currentBookId: 'psa',
+    currentChapter: 23,
+    selectedVerse: 1,
+    activeCommentary: 'jfb',
+    testamentFilter: 'ALL',
+    concFilter: 'ALL',
+    bookmarks: [], // { refKey, refLabel, text, savedAt }
+    highlights: {}, // refKey -> 'gold'|'sage'|'sky'|'rose'
+    notes: {},      // refKey -> { refLabel, text, updatedAt }
+    savedSermons: [],
+    onlineCache: {}, // chapterKey -> { bookId, book, chapter, translation, title, verses }
+    userImports: { niv: {}, jfb: {}, matthewHenry: {}, macarthur: {}, expositors: {} },
+    apiSettings: { apiBibleKey: '', apiBibleId: '', aiEndpoint: '', aiModel: 'gpt-4o-mini', aiKey: '' }
+  };
+
+  var state = loadState();
+  var currentSermon = null;
+  var editingNoteRef = null;
+
+  function loadState() {
+    try {
+      var raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return JSON.parse(JSON.stringify(defaultState));
+      var parsed = JSON.parse(raw);
+      return Object.assign({}, JSON.parse(JSON.stringify(defaultState)), parsed, {
+        userImports: Object.assign({ niv: {}, jfb: {}, matthewHenry: {}, macarthur: {}, expositors: {} }, parsed.userImports || {}),
+        apiSettings: Object.assign({}, defaultState.apiSettings, parsed.apiSettings || {})
+      });
+    } catch (e) {
+      return JSON.parse(JSON.stringify(defaultState));
+    }
+  }
+
+  function saveState() {
+    try {
+      // Keep large imported Bibles/commentaries ONLY in IndexedDB, never localStorage
+      var slim = Object.assign({}, state);
+      delete slim.userImports;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(slim));
+    } catch (e) {
+      toast('Storage limit reached. Consider exporting a backup.');
+    }
+  }
+
+  function hydrateImportsFromIDB() {
+    if (!window.VERBUM_IDB) return Promise.resolve();
+    var legacyImports = state.userImports || {};
+    var hasLegacy = Object.keys(legacyImports).some(function (k) {
+      return legacyImports[k] && Object.keys(legacyImports[k]).length > 0;
+    });
+    return window.VERBUM_IDB.getAllSlots().then(function (idbSlots) {
+      var migrations = [];
+      ['niv', 'jfb', 'matthewHenry', 'macarthur', 'expositors'].forEach(function (slot) {
+        var existing = idbSlots[slot] || {};
+        var legacy = legacyImports[slot] || {};
+        if (hasLegacy && Object.keys(legacy).length > 0 && Object.keys(existing).length === 0) {
+          idbSlots[slot] = legacy;
+          migrations.push(window.VERBUM_IDB.setSlot(slot, legacy));
+        }
+      });
+      state.userImports = idbSlots;
+      return Promise.all(migrations).then(function () {
+        if (migrations.length) saveState(); // drop legacy copy from localStorage
+      });
+    });
+  }
+
+  function $(id) { return document.getElementById(id); }
+
+  function escapeHtml(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  var toastTimer = null;
+  function toast(msg) {
+    var el = $('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2800);
+  }
+
+  function getBookMeta(bookId) {
+    return window.BIBLE_META.find(function (b) { return b.id === bookId; }) || window.BIBLE_META[0];
+  }
+
+  function getChapterData(chapterKey) {
+    return window.SCRIPTURE_CORPUS[chapterKey] || state.onlineCache[chapterKey] || null;
+  }
+
+  function bookHasOfflineChapters(bookId) {
+    return Object.keys(window.SCRIPTURE_CORPUS).some(function (k) { return k.startsWith(bookId + ':'); }) ||
+           Object.keys(state.onlineCache).some(function (k) { return k.startsWith(bookId + ':'); }) ||
+           Object.keys((state.userImports && state.userImports.niv) || {}).some(function (k) { return k.startsWith(bookId + ':'); });
+  }
+
+  function applyThemeAndFont() {
+    document.documentElement.setAttribute('data-theme', state.theme);
+    document.documentElement.style.setProperty('--reader-size', state.readerSize + 'px');
+    var tc = $('themeColorMeta');
+    if (tc) tc.setAttribute('content', state.theme === 'dark' ? '#141210' : '#7c2d12');
+  }
+
+  function closeMobileDrawers() {
+    var sb = $('studySidebar');
+    var sc = $('studyCommentary');
+    var bd = $('drawerBackdrop');
+    if (sb) sb.classList.remove('drawer-open');
+    if (sc) sc.classList.remove('drawer-open');
+    if (bd) bd.classList.remove('open');
+  }
+
+  function openMobileDrawer(kind) {
+    closeMobileDrawers();
+    var bd = $('drawerBackdrop');
+    if (bd) bd.classList.add('open');
+    if (kind === 'books' && $('studySidebar')) $('studySidebar').classList.add('drawer-open');
+    if (kind === 'commentary' && $('studyCommentary')) $('studyCommentary').classList.add('drawer-open');
+  }
+
+  function switchTab(tabName) {
+    closeMobileDrawers();
+    document.querySelectorAll('.nav-tab, .mobile-tab').forEach(function (btn) {
+      btn.classList.toggle('active', btn.dataset.tab === tabName);
+    });
+    document.querySelectorAll('.tab-panel').forEach(function (panel) {
+      panel.classList.toggle('active', panel.id === 'tab-' + tabName);
+    });
+    if (tabName === 'concordance') renderConcordance();
+    if (tabName === 'library') renderLibrary();
+    if (tabName === 'sources') renderSourcesSettings();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+
+  function updateLibraryBadge() {
+    var count = state.savedSermons.length + state.bookmarks.length + Object.keys(state.notes).length;
+    $('libraryCountBadge').textContent = String(count);
+    var mb = $('mobileLibraryBadge');
+    if (mb) {
+      mb.textContent = String(count);
+      mb.classList.toggle('hidden', count === 0);
+    }
+  }
+
+  /* ==================== BIBLE STUDY TAB ==================== */
+  function renderBookList() {
+    var filterText = ($('bookSearchInput').value || '').toLowerCase().trim();
+    var test = state.testamentFilter;
+    var container = $('bookList');
+    var html = '';
+    window.BIBLE_META.forEach(function (b) {
+      if (test !== 'ALL' && b.testament !== test) return;
+      if (filterText && b.name.toLowerCase().indexOf(filterText) === -1 && b.abbr.toLowerCase().indexOf(filterText) === -1) return;
+      var hasOffline = bookHasOfflineChapters(b.id);
+      var active = b.id === state.currentBookId ? ' active' : '';
+      html += '<button type="button" class="book-item' + active + '" data-book="' + b.id + '">' +
+        '<span>' + escapeHtml(b.name) + '</span>' +
+        '<span style="display:inline-flex;align-items:center;gap:5px;">' +
+        (hasOffline ? '<span class="book-dot" title="Offline chapters ready"></span>' : '') +
+        '<span class="book-ch-count">' + b.chapters + '</span>' +
+        '</span></button>';
+    });
+    container.innerHTML = html || '<p class="muted-sm" style="padding:10px;">No matching books.</p>';
+    container.querySelectorAll('.book-item').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        openBook(btn.dataset.book);
+      });
+    });
+  }
+
+  function openBook(bookId, chapterNum, verseNum) {
+    var meta = getBookMeta(bookId);
+    state.currentBookId = meta.id;
+    if (!chapterNum) {
+      // Prefer first bundled or imported chapter in this book for immediate reading
+      var match = Object.keys(window.SCRIPTURE_CORPUS).find(function (k) { return k.startsWith(meta.id + ':'); }) ||
+                  Object.keys((state.userImports && state.userImports.niv) || {}).find(function (k) { return k.startsWith(meta.id + ':'); });
+      chapterNum = match ? Number(match.split(':')[1]) : 1;
+    }
+    state.currentChapter = Math.min(Math.max(1, chapterNum), meta.chapters);
+    state.selectedVerse = verseNum || null;
+    saveState();
+    renderBookList();
+    renderReader();
+    renderCommentary();
+    closeMobileDrawers();
+  }
+
+  function renderChapterStrip(meta) {
+    var strip = $('chapterPickerStrip');
+    var html = '';
+    for (var c = 1; c <= meta.chapters; c++) {
+      var key = meta.id + ':' + c;
+      var offline = !!getChapterData(key) || !!getImportedNivVerses(key);
+      var active = c === state.currentChapter ? ' active' : '';
+      html += '<button type="button" class="ch-pill' + (offline ? ' offline' : '') + active + '" data-ch="' + c + '">' + c + '</button>';
+    }
+    strip.innerHTML = html;
+    strip.querySelectorAll('.ch-pill').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        state.currentChapter = Number(btn.dataset.ch);
+        state.selectedVerse = null;
+        saveState();
+        renderReader();
+        renderCommentary();
+      });
+    });
+  }
+
+  function getImportedNivVerses(chapterKey) {
+    return (state.userImports.niv && state.userImports.niv[chapterKey]) || null;
+  }
+
+  function renderReader() {
+    var meta = getBookMeta(state.currentBookId);
+    var chKey = meta.id + ':' + state.currentChapter;
+    $('readerBookHeading').textContent = meta.name + ' ' + state.currentChapter;
+    $('readerBookMeta').textContent = meta.author + '  •  ' + meta.date + '  •  ' + meta.category;
+    $('translationSelect').value = state.translation;
+    renderChapterStrip(meta);
+
+    var notice = $('translationNotice');
+    var bgUrl = 'https://www.biblegateway.com/passage/?search=' + encodeURIComponent(meta.name + ' ' + state.currentChapter) + '&version=NIV';
+    var nivVerses = getImportedNivVerses(chKey);
+    var chData = getChapterData(chKey);
+
+    if (state.translation === 'NIV' || state.translation === 'PARALLEL') {
+      notice.classList.remove('hidden');
+      if (nivVerses) {
+        notice.innerHTML = '<span>Showing your <strong>locally imported NIV text</strong> for ' + escapeHtml(meta.name + ' ' + state.currentChapter) + '.</span>' +
+          '<a href="' + bgUrl + '" target="_blank" rel="noopener">Open on BibleGateway &nearr;</a>';
+      } else {
+        notice.innerHTML = '<span><strong>NIV is copyrighted by Biblica</strong> and not bundled verbatim. Import your licensed NIV JSON in <em>Sources &amp; Import</em> (or add an API.Bible key) — displaying Public Domain KJV alongside.</span>' +
+          '<a href="' + bgUrl + '" target="_blank" rel="noopener">Read NIV on BibleGateway &nearr;</a>';
+      }
+    } else {
+      notice.classList.add('hidden');
+    }
+
+    var body = $('readerBody');
+    if (!chData && !nivVerses) {
+      body.innerHTML = '<div class="empty-chapter-state">' +
+        '<h3>' + escapeHtml(meta.name + ' ' + state.currentChapter) + ' is not in the offline sample pack</h3>' +
+        '<p>Theme: <em>' + escapeHtml(meta.theme) + '</em>.<br/>Fetch the full Public Domain chapter online (KJV/WEB) or read NIV on BibleGateway.</p>' +
+        '<div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">' +
+        '<button id="fetchOnlineBtn" class="btn-primary" type="button">Fetch Chapter Online (KJV)</button>' +
+        '<a class="btn-secondary" href="' + bgUrl + '" target="_blank" rel="noopener" style="text-decoration:none;">Read NIV Online &nearr;</a>' +
+        '</div></div>';
+      var fetchBtn = $('fetchOnlineBtn');
+      if (fetchBtn) fetchBtn.addEventListener('click', function () { fetchChapterOnline(meta, state.currentChapter); });
+      $('verseActionBar').classList.add('hidden');
+      return;
+    }
+
+    var kjvVerses = (chData && chData.verses) || {};
+    var verseNums = Array.from(new Set(Object.keys(kjvVerses).concat(nivVerses ? Object.keys(nivVerses) : [])))
+      .sort(function (a, b) { return Number(a) - Number(b); });
+
+    var html = '';
+    if (chData && chData.title) {
+      html += '<div class="chapter-subtitle">' + escapeHtml(chData.title) + '</div>';
+    }
+    if (state.translation === 'PARALLEL') {
+      html += '<div class="parallel-grid"><div class="parallel-col-label">KJV (Public Domain)</div><div class="parallel-col-label">' + (nivVerses ? 'NIV (Your Licensed Import)' : 'NIV Slot (Not Imported)') + '</div></div>';
+      verseNums.forEach(function (v) {
+        var rKey = chKey + ':' + v;
+        var cls = verseRowClass(rKey, v);
+        var flags = verseFlagsHtml(rKey);
+        html += '<div class="verse-row' + cls + '" data-v="' + v + '"><div class="parallel-grid">' +
+          '<div><span class="verse-num">' + v + '</span>' + escapeHtml(kjvVerses[v] || '—') + flags + '</div>' +
+          '<div style="color:var(--text-secondary)"><span class="verse-num">' + v + '</span>' + escapeHtml((nivVerses && nivVerses[v]) || 'Import licensed NIV text in Sources & Import') + '</div>' +
+          '</div></div>';
+      });
+    } else {
+      var activeMap = (state.translation === 'NIV' && nivVerses) ? nivVerses : kjvVerses;
+      verseNums.forEach(function (v) {
+        if (!activeMap[v]) return;
+        var rKey = chKey + ':' + v;
+        var cls = verseRowClass(rKey, v);
+        var flags = verseFlagsHtml(rKey);
+        html += '<div class="verse-row' + cls + '" data-v="' + v + '"><span class="verse-num">' + v + '</span>' + escapeHtml(activeMap[v]) + flags + '</div>';
+      });
+    }
+    if (chData && chData.note) {
+      html += '<p class="muted-sm" style="margin-top:12px;">' + escapeHtml(chData.note) + '</p>';
+    }
+
+    body.innerHTML = html;
+    body.querySelectorAll('.verse-row').forEach(function (row) {
+      row.addEventListener('click', function () {
+        state.selectedVerse = Number(row.dataset.v);
+        renderReader();
+        renderVerseActionBar();
+      });
+    });
+    renderVerseActionBar();
+  }
+
+  function verseRowClass(refKey, vNum) {
+    var cls = '';
+    if (state.selectedVerse && Number(vNum) === state.selectedVerse) cls += ' selected';
+    if (state.highlights[refKey]) cls += ' hl-' + state.highlights[refKey];
+    return cls;
+  }
+
+  function verseFlagsHtml(refKey) {
+    var f = '';
+    if (state.bookmarks.some(function (b) { return b.refKey === refKey; })) f += ' ★';
+    if (state.notes[refKey]) f += ' ✎';
+    return f ? '<span class="verse-flags">' + f + '</span>' : '';
+  }
+
+  function renderVerseActionBar() {
+    var bar = $('verseActionBar');
+    if (!state.selectedVerse) { bar.classList.add('hidden'); return; }
+    var refKey = state.currentBookId + ':' + state.currentChapter + ':' + state.selectedVerse;
+    var label = window.SERMON_ENGINE.formatRefLabel(refKey);
+    $('verseActionRef').textContent = label;
+    var isBm = state.bookmarks.some(function (b) { return b.refKey === refKey; });
+    $('verseBookmarkBtn').textContent = isBm ? 'Bookmarked ★' : 'Bookmark';
+    bar.classList.remove('hidden');
+  }
+
+  function fetchChapterOnline(meta, chNum) {
+    var url = 'https://bible-api.com/' + encodeURIComponent(meta.name + ' ' + chNum) + '?translation=kjv';
+    toast('Fetching ' + meta.name + ' ' + chNum + '...');
+    fetch(url)
+      .then(function (r) { if (!r.ok) throw new Error('Network response error'); return r.json(); })
+      .then(function (data) {
+        var verses = {};
+        (data.verses || []).forEach(function (v) { verses[v.verse] = v.text.replace(/\s+/g, ' ').trim(); });
+        var key = meta.id + ':' + chNum;
+        state.onlineCache[key] = {
+          bookId: meta.id, book: meta.name, chapter: chNum, translation: 'KJV',
+          title: meta.name + ' ' + chNum + ' (Fetched Online)',
+          verses: verses
+        };
+        saveState();
+        renderBookList();
+        renderReader();
+        toast('Loaded ' + meta.name + ' ' + chNum + ' (KJV) and cached locally!');
+      })
+      .catch(function () {
+        toast('Offline or unable to reach bible-api.com. Try BibleGateway link.');
+      });
+  }
+
+  /* ==================== COMMENTARY & STUDY DESK ==================== */
+  function renderCommentary() {
+    var tab = state.activeCommentary;
+    document.querySelectorAll('.c-tab').forEach(function (b) { b.classList.toggle('active', b.dataset.ctab === tab); });
+    var meta = getBookMeta(state.currentBookId);
+    var chKey = meta.id + ':' + state.currentChapter;
+    var container = $('commentaryContent');
+
+    if (tab === 'concordance') {
+      renderChapterConcordance(chKey, container);
+      return;
+    }
+    if (tab === 'notes') {
+      renderChapterNotes(chKey, container);
+      return;
+    }
+
+    var cMeta = window.COMMENTARY_META[tab];
+    var imported = state.userImports[tab] && state.userImports[tab][chKey];
+    var bundled = (window.COMMENTARIES[chKey] || {})[tab];
+    var badgeClass = imported ? 'badge-imported' : (cMeta.licenseType === 'public-domain' ? 'badge-pd' : 'badge-licensed');
+    var badgeText = imported ? 'Your Imported Licensed Text' : cMeta.status;
+
+    var html = '<div class="comm-head">' +
+      '<h4>' + escapeHtml(cMeta.fullName) + '</h4>' +
+      '<span class="' + badgeClass + '">' + escapeHtml(badgeText) + '</span>' +
+      '</div>';
+
+    if (imported) {
+      var impText = typeof imported === 'string' ? imported : (imported.overview || JSON.stringify(imported, null, 2));
+      html += '<div class="comm-overview">' + escapeHtml(impText) + '</div>';
+      if (imported.notes) {
+        Object.keys(imported.notes).forEach(function (vr) {
+          html += '<div class="comm-note-card"><div class="comm-vref">Verse ' + escapeHtml(vr) + '</div><div>' + escapeHtml(imported.notes[vr]) + '</div></div>';
+        });
+      }
+    } else if (bundled) {
+      html += '<div class="comm-overview">' + escapeHtml(bundled.overview) + '</div>';
+      Object.keys(bundled.notes || {}).forEach(function (vr) {
+        html += '<div class="comm-note-card"><div class="comm-vref">Verse(s) ' + escapeHtml(vr) + '</div><div>' + escapeHtml(bundled.notes[vr]) + '</div></div>';
+      });
+    } else {
+      html += '<div class="comm-overview">' +
+        '<strong>Book Overview — ' + escapeHtml(meta.name) + ':</strong> ' + escapeHtml(meta.theme) +
+        '<br/><br/>No bundled chapter note is stored for ' + escapeHtml(meta.name + ' ' + state.currentChapter) + ' yet. You can import your own text/notes for this chapter inside <em>Sources &amp; Import</em>.</div>';
+    }
+
+    html += '<p class="comm-desc">' + escapeHtml(cMeta.description) + '</p>';
+    container.innerHTML = html;
+  }
+
+  function renderChapterConcordance(chKey, container) {
+    var chData = getChapterData(chKey);
+    var chapterText = chData ? Object.values(chData.verses).join(' ').toLowerCase() : '';
+    var matches = window.CONCORDANCE_LEXICON.filter(function (entry) {
+      if (entry.refs.some(function (r) { return r.startsWith(chKey + ':'); })) return true;
+      return entry.keywords.some(function (kw) { return chapterText.indexOf(kw) !== -1; });
+    });
+
+    var html = '<div class="comm-head"><h4>Chapter Concordance &amp; Key Words</h4>' +
+      '<span class="badge-pd">Strong’s Hebrew / Greek Index</span></div>';
+    if (!matches.length) {
+      html += '<p class="muted-sm">Open the full <strong>Concordance</strong> tab to search any word across the entire bundled Bible corpus.</p>';
+    } else {
+      matches.slice(0, 6).forEach(function (e) {
+        html += '<div class="comm-note-card">' +
+          '<div class="lex-term-line"><span class="lex-english">' + escapeHtml(e.english) + '</span> ' +
+          '<span class="lex-original">' + escapeHtml(e.original) + '</span> ' +
+          '<span class="lex-strongs">' + escapeHtml(e.strongs) + '</span></div>' +
+          '<div class="muted-sm" style="margin:2px 0 4px;">' + escapeHtml(e.lang + ' • ' + e.term + ' (' + e.pron + ')') + '</div>' +
+          '<div style="font-size:0.83rem;">' + escapeHtml(e.definition) + '</div>' +
+          '<button class="btn-chip" style="margin-top:6px;" data-draft-word="' + escapeHtml(e.english.split('/')[0].trim()) + '">Draft Sermon on ' + escapeHtml(e.english.split('/')[0].trim()) + '</button>' +
+          '</div>';
+      });
+    }
+    container.innerHTML = html;
+    container.querySelectorAll('[data-draft-word]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        launchSermonDraft(btn.dataset.draftWord);
+      });
+    });
+  }
+
+  function renderChapterNotes(chKey, container) {
+    var keys = Object.keys(state.notes).filter(function (k) { return k.startsWith(chKey + ':'); });
+    var html = '<div class="comm-head"><h4>Personal Study Notes</h4><span class="pill-subtle">' + keys.length + ' in this chapter</span></div>';
+    if (!keys.length) {
+      html += '<p class="muted-sm">Click any verse in the Bible Reader and press <strong>Add Note</strong> to save your personal reflections here.</p>';
+    } else {
+      keys.forEach(function (k) {
+        var n = state.notes[k];
+        html += '<div class="comm-note-card"><div class="comm-vref">' + escapeHtml(n.refLabel) + '</div>' +
+          '<div>' + escapeHtml(n.text) + '</div>' +
+          '<button class="btn-chip" style="margin-top:6px;" data-edit-note="' + k + '">Edit</button></div>';
+      });
+    }
+    container.innerHTML = html;
+    container.querySelectorAll('[data-edit-note]').forEach(function (btn) {
+      btn.addEventListener('click', function () { openNoteModal(btn.dataset.editNote); });
+    });
+  }
+
+  /* ==================== NOTE MODAL ==================== */
+  function openNoteModal(refKey) {
+    editingNoteRef = refKey;
+    var label = window.SERMON_ENGINE.formatRefLabel(refKey);
+    $('noteModalRef').textContent = label;
+    $('noteModalText').value = state.notes[refKey] ? state.notes[refKey].text : '';
+    $('deleteNoteBtn').style.visibility = state.notes[refKey] ? 'visible' : 'hidden';
+    $('noteModal').classList.remove('hidden');
+    $('noteModalText').focus();
+  }
+  function closeNoteModal() {
+    editingNoteRef = null;
+    $('noteModal').classList.add('hidden');
+  }
+
+  /* ==================== CONCORDANCE TAB ==================== */
+  function renderConcordance() {
+    var q = ($('concSearchInput').value || '').toLowerCase().trim();
+    var filter = state.concFilter;
+
+    var lexMatches = window.CONCORDANCE_LEXICON.filter(function (e) {
+      if ((filter === 'Hebrew' || filter === 'Greek') && e.lang !== filter) return false;
+      if (!q) return true;
+      return e.english.toLowerCase().indexOf(q) !== -1 ||
+             e.term.toLowerCase().indexOf(q) !== -1 ||
+             e.strongs.toLowerCase().indexOf(q) !== -1 ||
+             e.definition.toLowerCase().indexOf(q) !== -1 ||
+             e.keywords.some(function (k) { return k.indexOf(q) !== -1 || q.indexOf(k) !== -1; });
+    });
+
+    // Search all verses in bundled + onlineCache + imported NIV corpus
+    var combined = Object.assign({}, window.SCRIPTURE_CORPUS, state.onlineCache);
+    var nivImports = (state.userImports && state.userImports.niv) || {};
+    Object.keys(nivImports).forEach(function (chKey) {
+      var parts = chKey.split(':');
+      var bMeta = getBookMeta(parts[0]);
+      if (state.translation === 'NIV' || !combined[chKey]) {
+        combined[chKey] = {
+          bookId: parts[0],
+          book: bMeta.name,
+          chapter: Number(parts[1]),
+          translation: 'NIV',
+          verses: nivImports[chKey]
+        };
+      }
+    });
+    var verseHits = [];
+    var bookCounts = {};
+    Object.keys(combined).forEach(function (chKey) {
+      var ch = combined[chKey];
+      var bMeta = getBookMeta(ch.bookId);
+      if (filter === 'OT' && bMeta.testament !== 'OT') return;
+      if (filter === 'NT' && bMeta.testament !== 'NT') return;
+      Object.keys(ch.verses || {}).forEach(function (vNum) {
+        var txt = ch.verses[vNum];
+        if (!q || txt.toLowerCase().indexOf(q) !== -1) {
+          verseHits.push({ refKey: chKey + ':' + vNum, refLabel: ch.book + ' ' + ch.chapter + ':' + vNum, book: ch.book, text: txt });
+          bookCounts[ch.book] = (bookCounts[ch.book] || 0) + 1;
+        }
+      });
+    });
+
+    $('concStats').textContent = lexMatches.length + ' lexical entries  •  ' + (q ? verseHits.length + ' matching verses' : 'Browse ' + verseHits.length + ' bundled verses');
+
+    var lexHtml = lexMatches.map(function (e) {
+      var refButtons = e.refs.map(function (r) {
+        return '<button class="ref-pill" data-open-ref="' + r + '">' + escapeHtml(window.SERMON_ENGINE.formatRefLabel(r)) + '</button>';
+      }).join('');
+      return '<div class="card lex-card">' +
+        '<div class="lex-top"><div class="lex-term-line">' +
+        '<span class="lex-english">' + escapeHtml(e.english) + '</span>' +
+        '<span class="lex-original">' + escapeHtml(e.original) + '</span>' +
+        '<span class="lex-strongs">' + escapeHtml(e.strongs) + '</span></div>' +
+        '<button class="btn-chip accent" data-draft-word="' + escapeHtml(e.english.split('/')[0].trim()) + '">Draft Sermon</button></div>' +
+        '<div class="lex-meta">' + escapeHtml(e.lang + ' • Transliteration: ' + e.term + ' (' + e.pron + ') • ' + e.partOfSpeech + ' • ' + (e.countNT ? e.countNT + 'x in NT' : e.countOT + 'x in OT')) + '</div>' +
+        '<p class="lex-def">' + escapeHtml(e.definition) + '</p>' +
+        '<p class="lex-theo">' + escapeHtml(e.theology) + '</p>' +
+        '<div class="lex-refs">' + refButtons + '</div>' +
+        '</div>';
+    }).join('') || '<div class="card" style="padding:16px;"><p class="muted">No matching Strong’s entry found for "' + escapeHtml(q) + '". Verse matches appear on the right.</p></div>';
+
+    $('concLexiconList').innerHTML = lexHtml;
+    $('concLexiconList').querySelectorAll('[data-open-ref]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var p = window.SERMON_ENGINE.parseRefKey(b.dataset.openRef);
+        openBook(p.bookId, p.chapter, p.verse);
+        switchTab('study');
+      });
+    });
+    $('concLexiconList').querySelectorAll('[data-draft-word]').forEach(function (b) {
+      b.addEventListener('click', function () { launchSermonDraft(b.dataset.draftWord); });
+    });
+
+    // Distribution chart
+    var sortedBooks = Object.keys(bookCounts).sort(function (a, b) { return bookCounts[b] - bookCounts[a]; }).slice(0, 7);
+    var maxCount = sortedBooks.length ? bookCounts[sortedBooks[0]] : 1;
+    $('concDistribution').innerHTML = sortedBooks.length
+      ? sortedBooks.map(function (bName) {
+          var pct = Math.max(6, Math.round((bookCounts[bName] / maxCount) * 100));
+          return '<div class="dist-bar-row"><span>' + escapeHtml(bName) + '</span>' +
+            '<div class="dist-track"><div class="dist-fill" style="width:' + pct + '%"></div></div>' +
+            '<span style="text-align:right;font-weight:700;">' + bookCounts[bName] + '</span></div>';
+        }).join('')
+      : '<p class="muted-sm">No matching verse distribution.</p>';
+
+    // Verse results (cap at 30 for crisp rendering)
+    var shown = verseHits.slice(0, 30);
+    var vHtml = shown.map(function (v) {
+      var snippet = escapeHtml(v.text);
+      if (q && q.length >= 2) {
+        var re = new RegExp('(' + q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig');
+        snippet = snippet.replace(re, '<mark class="hit">$1</mark>');
+      }
+      return '<div class="card conc-verse-card" data-open-ref="' + v.refKey + '">' +
+        '<div class="comm-vref">' + escapeHtml(v.refLabel) + '</div>' +
+        '<p>' + snippet + '</p></div>';
+    }).join('') || '<div class="card" style="padding:16px;"><p class="muted">No bundled verses matched "' + escapeHtml(q) + '".</p></div>';
+
+    $('concVerseResults').innerHTML = vHtml;
+    $('concVerseResults').querySelectorAll('[data-open-ref]').forEach(function (card) {
+      card.addEventListener('click', function () {
+        var p = window.SERMON_ENGINE.parseRefKey(card.dataset.openRef);
+        openBook(p.bookId, p.chapter, p.verse);
+        switchTab('study');
+      });
+    });
+  }
+
+  /* ==================== SERMON MAKER TAB ==================== */
+  function launchSermonDraft(queryText) {
+    $('sermonQueryInput').value = queryText;
+    switchTab('sermon');
+    handleGenerateSermon();
+  }
+
+  function handleGenerateSermon() {
+    var sermon = window.SERMON_ENGINE.generateSermon({
+      query: $('sermonQueryInput').value.trim() || 'Grace',
+      style: $('sermonStyleSelect').value,
+      length: $('sermonLengthSelect').value,
+      audience: $('sermonAudienceSelect').value,
+      tone: $('sermonToneSelect').value,
+      preacher: $('sermonPreacherInput').value.trim(),
+      series: $('sermonSeriesInput').value.trim(),
+      includeWordStudy: $('optWordStudy').checked,
+      includeCommentaries: $('optCommentaries').checked,
+      includeIllustrations: $('optIllustrations').checked,
+      includeQuestions: $('optQuestions').checked,
+      includePrayer: $('optPrayer').checked,
+      userImports: state.userImports,
+      preferNiv: (state.translation === 'NIV' || state.translation === 'PARALLEL')
+    });
+    currentSermon = sermon;
+    renderSermonManuscript(sermon);
+    toast('Sermon drafted! Edit inline or click Download PDF.');
+  }
+
+  function handleEnhanceWithAI() {
+    var cfg = state.apiSettings;
+    if (!cfg.aiKey || !cfg.aiEndpoint) {
+      toast('Configure your AI Endpoint & Key in Sources & Import first.');
+      return;
+    }
+    var topic = $('sermonQueryInput').value.trim() || 'Grace';
+    var prompt = 'Draft a rich, biblically faithful ' + $('sermonStyleSelect').value +
+      ' sermon manuscript on "' + topic + '" for ' + $('sermonAudienceSelect').value +
+      ' in a ' + $('sermonToneSelect').value + ' tone. Return valid JSON ONLY with keys: ' +
+      'title, subtitle, bigIdea, introduction, points (array of {title, refLabel, exposition, application}), illustration, conclusion, questions (array of strings), prayer.';
+    toast('Requesting AI sermon draft...');
+    fetch(cfg.aiEndpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg.aiKey },
+      body: JSON.stringify({
+        model: cfg.aiModel || 'gpt-4o-mini',
+        messages: [
+          { role: 'system', content: 'You are a careful biblical scholar and pastor. Return pure JSON only.' },
+          { role: 'user', content: prompt }
+        ],
+        temperature: 0.7
+      })
+    })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (data) {
+        var text = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+        var clean = text.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+        var ai = JSON.parse(clean);
+        if (!currentSermon) handleGenerateSermon();
+        Object.assign(currentSermon, {
+          title: ai.title || currentSermon.title,
+          subtitle: ai.subtitle || currentSermon.subtitle,
+          bigIdea: ai.bigIdea || currentSermon.bigIdea,
+          introduction: ai.introduction || currentSermon.introduction,
+          points: Array.isArray(ai.points) && ai.points.length ? ai.points : currentSermon.points,
+          illustration: ai.illustration || currentSermon.illustration,
+          conclusion: ai.conclusion || currentSermon.conclusion,
+          questions: Array.isArray(ai.questions) ? ai.questions : currentSermon.questions,
+          prayer: ai.prayer || currentSermon.prayer
+        });
+        renderSermonManuscript(currentSermon);
+        toast('AI sermon draft ready! Review & download PDF.');
+      })
+      .catch(function (err) {
+        toast('AI request failed: ' + err.message);
+      });
+  }
+
+  function renderSermonManuscript(s) {
+    var el = $('sermonManuscript');
+    var html = '<div class="ms-banner">' +
+      '<div class="ms-kicker">' + escapeHtml(s.style + ' Sermon Manuscript  •  ' + (s.series || '')) + '</div>' +
+      '<h1 class="ms-title editable" contenteditable="true" data-bind="title">' + escapeHtml(s.title) + '</h1>' +
+      '<p class="ms-subtitle editable" contenteditable="true" data-bind="subtitle">' + escapeHtml(s.subtitle) + '</p>' +
+      '</div>';
+
+    html += '<div class="ms-meta-grid">' +
+      '<div><strong>Primary Text</strong>' + escapeHtml(s.primaryRefLabel) + '</div>' +
+      '<div><strong>Audience &amp; Length</strong>' + escapeHtml(s.audience + ' (' + s.lengthLabel + ')') + '</div>' +
+      '<div><strong>Preacher &amp; Date</strong>' + escapeHtml(s.preacher + ' — ' + s.date) + '</div>' +
+      '</div>';
+
+    html += '<div class="ms-callout"><div class="ms-callout-label">Central Big Idea / Thesis</div>' +
+      '<div class="editable" contenteditable="true" data-bind="bigIdea">' + escapeHtml(s.bigIdea) + '</div></div>';
+
+    if (s.scriptureText) {
+      html += '<div class="ms-callout burgundy"><div class="ms-callout-label">Scripture Reading — ' + escapeHtml(s.primaryRefLabel + ' (' + s.translation + ')') + '</div>' +
+        '<div style="font-style:italic;">“' + escapeHtml(s.scriptureText) + '”</div></div>';
+    }
+
+    html += '<div class="ms-section"><h3>Introduction</h3>' +
+      '<p class="editable" contenteditable="true" data-bind="introduction">' + escapeHtml(s.introduction) + '</p></div>';
+
+    if (s.wordStudy) {
+      var ws = s.wordStudy;
+      html += '<div class="ms-section"><h3>Concordance Word Study: ' + escapeHtml(ws.english) + ' (' + escapeHtml(ws.strongs) + ')</h3>' +
+        '<div class="ms-callout"><div class="ms-callout-label">' + escapeHtml(ws.lang + ' • ' + ws.term + '  ' + ws.original + '  •  Pronounced: ' + ws.pron) + '</div>' +
+        '<div><strong>Definition:</strong> ' + escapeHtml(ws.definition) + '</div>' +
+        '<div style="margin-top:5px;"><strong>Theology:</strong> ' + escapeHtml(ws.theology) + '</div></div></div>';
+    }
+
+    if (s.commentaries && s.commentaries.length) {
+      html += '<div class="ms-section"><h3>Commentary Perspectives</h3>';
+      s.commentaries.forEach(function (c) {
+        html += '<div class="ms-comm-item"><div class="ms-comm-head">' + escapeHtml(c.name) +
+          ' <span class="muted-sm">[' + escapeHtml(c.badge) + ']</span></div>' +
+          '<div>' + escapeHtml(c.text) + '</div></div>';
+      });
+      html += '</div>';
+    }
+
+    html += '<div class="ms-section"><h3>Main Sermon Points</h3>';
+    (s.points || []).forEach(function (p, i) {
+      html += '<div class="ms-point">' +
+        '<h4>' + (i + 1) + '. <span class="editable" contenteditable="true" data-pt-idx="' + i + '" data-pt-field="title">' + escapeHtml(p.title) + '</span></h4>' +
+        (p.refLabel ? '<div class="ms-point-ref">' + escapeHtml(p.refLabel) + (p.verseText ? ' — “' + escapeHtml(p.verseText) + '”' : '') + '</div>' : '') +
+        '<p class="editable" contenteditable="true" data-pt-idx="' + i + '" data-pt-field="exposition">' + escapeHtml(p.exposition) + '</p>' +
+        (p.application ? '<div class="ms-point-app"><strong>Application:</strong> <span class="editable" contenteditable="true" data-pt-idx="' + i + '" data-pt-field="application">' + escapeHtml(p.application) + '</span></div>' : '') +
+        '</div>';
+    });
+    html += '</div>';
+
+    if (s.illustration) {
+      html += '<div class="ms-section"><h3>Sermon Illustration</h3>' +
+        '<div class="ms-callout burgundy"><div class="editable" contenteditable="true" data-bind="illustration">' + escapeHtml(s.illustration) + '</div></div></div>';
+    }
+
+    html += '<div class="ms-section"><h3>Conclusion &amp; Action Steps</h3>' +
+      '<p class="editable" contenteditable="true" data-bind="conclusion">' + escapeHtml(s.conclusion) + '</p>' +
+      '<ul>' + (s.actionSteps || []).map(function (a) { return '<li>' + escapeHtml(a) + '</li>'; }).join('') + '</ul></div>';
+
+    if (s.questions && s.questions.length) {
+      html += '<div class="ms-section"><h3>Small Group Discussion Questions</h3><ol>' +
+        s.questions.map(function (q) { return '<li>' + escapeHtml(q) + '</li>'; }).join('') + '</ol></div>';
+    }
+
+    if (s.prayer) {
+      html += '<div class="ms-section"><h3>Closing Prayer</h3>' +
+        '<div class="ms-callout"><div style="font-style:italic;" class="editable" contenteditable="true" data-bind="prayer">' + escapeHtml(s.prayer) + '</div></div></div>';
+    }
+
+    html += '<div class="ms-section"><h3>Additional Preacher Notes</h3>' +
+      '<textarea id="sermonCustomNotes" class="ms-notes-box" rows="3" placeholder="Add personal stories, local announcements, or delivery cues (included in PDF download)...">' + escapeHtml(s.customNotes || '') + '</textarea></div>';
+
+    if (s.supportRefs && s.supportRefs.length) {
+      html += '<p class="muted-sm" style="margin-top:18px;border-top:1px solid var(--border);padding-top:10px;"><strong>Cross-References:</strong> ' +
+        s.supportRefs.map(function (r) { return escapeHtml(r); }).join('  &bull;  ') + '</p>';
+    }
+
+    el.innerHTML = html;
+
+    // Live edit binding back to currentSermon object
+    el.querySelectorAll('[data-bind]').forEach(function (node) {
+      node.addEventListener('input', function () {
+        if (currentSermon) currentSermon[node.dataset.bind] = node.innerText.trim();
+      });
+    });
+    el.querySelectorAll('[data-pt-idx]').forEach(function (node) {
+      node.addEventListener('input', function () {
+        if (currentSermon && currentSermon.points[Number(node.dataset.ptIdx)]) {
+          currentSermon.points[Number(node.dataset.ptIdx)][node.dataset.ptField] = node.innerText.trim();
+        }
+      });
+    });
+    var notesEl = $('sermonCustomNotes');
+    if (notesEl) {
+      notesEl.addEventListener('input', function () {
+        if (currentSermon) currentSermon.customNotes = notesEl.value;
+      });
+    }
+  }
+
+  /* ==================== LIBRARY TAB ==================== */
+  function renderLibrary() {
+    $('savedSermonsCount').textContent = String(state.savedSermons.length);
+    $('savedBookmarksCount').textContent = String(state.bookmarks.length + Object.keys(state.highlights).length);
+    $('savedNotesCount').textContent = String(Object.keys(state.notes).length);
+
+    $('savedSermonsList').innerHTML = state.savedSermons.length
+      ? state.savedSermons.map(function (s, idx) {
+          return '<div class="lib-item"><div class="lib-item-title">' + escapeHtml(s.title) + '</div>' +
+            '<div class="lib-item-sub">' + escapeHtml(s.primaryRefLabel + ' • ' + s.style + ' • ' + s.date) + '</div>' +
+            '<div class="lib-item-actions">' +
+            '<button class="btn-chip accent" data-load-sermon="' + idx + '">Open</button>' +
+            '<button class="btn-chip" data-pdf-sermon="' + idx + '">PDF</button>' +
+            '<button class="btn-chip" data-del-sermon="' + idx + '">Delete</button>' +
+            '</div></div>';
+        }).join('')
+      : '<p class="muted-sm">No saved sermons yet. Draft one in <strong>Sermon Maker</strong> and click <strong>Save to Library</strong>.</p>';
+
+    $('savedSermonsList').querySelectorAll('[data-load-sermon]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        currentSermon = JSON.parse(JSON.stringify(state.savedSermons[Number(b.dataset.loadSermon)]));
+        renderSermonManuscript(currentSermon);
+        switchTab('sermon');
+      });
+    });
+    $('savedSermonsList').querySelectorAll('[data-pdf-sermon]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var s = state.savedSermons[Number(b.dataset.pdfSermon)];
+        window.PDF_GEN.downloadPDF(s);
+        toast('Downloaded PDF: ' + s.title);
+      });
+    });
+    $('savedSermonsList').querySelectorAll('[data-del-sermon]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        state.savedSermons.splice(Number(b.dataset.delSermon), 1);
+        saveState();
+        updateLibraryBadge();
+        renderLibrary();
+        toast('Sermon removed.');
+      });
+    });
+
+    // Bookmarks & highlights
+    var bmHtml = state.bookmarks.map(function (b, idx) {
+      return '<div class="lib-item"><div class="lib-item-title">★ ' + escapeHtml(b.refLabel) + '</div>' +
+        '<div class="lib-item-sub">' + escapeHtml((b.text || '').slice(0, 110)) + '...</div>' +
+        '<div class="lib-item-actions"><button class="btn-chip accent" data-go-ref="' + b.refKey + '">Read</button>' +
+        '<button class="btn-chip" data-del-bm="' + idx + '">Remove</button></div></div>';
+    }).join('');
+    var hlKeys = Object.keys(state.highlights);
+    if (hlKeys.length) {
+      bmHtml += hlKeys.map(function (k) {
+        return '<div class="lib-item"><div class="lib-item-title">Highlight (' + escapeHtml(state.highlights[k]) + '): ' + escapeHtml(window.SERMON_ENGINE.formatRefLabel(k)) + '</div>' +
+          '<div class="lib-item-actions"><button class="btn-chip accent" data-go-ref="' + k + '">Read</button></div></div>';
+      }).join('');
+    }
+    $('savedBookmarksList').innerHTML = bmHtml || '<p class="muted-sm">Click any verse in Bible Study to bookmark or highlight it.</p>';
+    $('savedBookmarksList').querySelectorAll('[data-go-ref]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var p = window.SERMON_ENGINE.parseRefKey(b.dataset.goRef);
+        openBook(p.bookId, p.chapter, p.verse);
+        switchTab('study');
+      });
+    });
+    $('savedBookmarksList').querySelectorAll('[data-del-bm]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        state.bookmarks.splice(Number(b.dataset.delBm), 1);
+        saveState();
+        updateLibraryBadge();
+        renderLibrary();
+      });
+    });
+
+    // Notes
+    var noteKeys = Object.keys(state.notes);
+    $('savedNotesList').innerHTML = noteKeys.length
+      ? noteKeys.map(function (k) {
+          var n = state.notes[k];
+          return '<div class="lib-item"><div class="lib-item-title">✎ ' + escapeHtml(n.refLabel) + '</div>' +
+            '<div class="lib-item-sub">' + escapeHtml(n.text) + '</div>' +
+            '<div class="lib-item-actions"><button class="btn-chip accent" data-go-ref="' + k + '">Open Verse</button>' +
+            '<button class="btn-chip" data-edit-note="' + k + '">Edit</button></div></div>';
+        }).join('')
+      : '<p class="muted-sm">No personal notes saved yet.</p>';
+    $('savedNotesList').querySelectorAll('[data-go-ref]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var p = window.SERMON_ENGINE.parseRefKey(b.dataset.goRef);
+        openBook(p.bookId, p.chapter, p.verse);
+        switchTab('study');
+      });
+    });
+    $('savedNotesList').querySelectorAll('[data-edit-note]').forEach(function (b) {
+      b.addEventListener('click', function () { openNoteModal(b.dataset.editNote); });
+    });
+  }
+
+  /* ==================== SOURCES & IMPORT TAB ==================== */
+  function renderSourcesSettings() {
+    var statusEl = $('importStatusList');
+    var labels = { niv: 'NIV Bible', jfb: 'JFB Commentary', matthewHenry: 'Matthew Henry', macarthur: 'MacArthur Notes', expositors: 'Expositor’s Series' };
+    statusEl.innerHTML = Object.keys(labels).map(function (k) {
+      var slotObj = state.userImports[k] || {};
+      var cnt = Object.keys(slotObj).length;
+      var approxKb = cnt ? Math.max(1, Math.round(JSON.stringify(slotObj).length / 1024)) : 0;
+      var sizeLabel = approxKb >= 1024 ? (approxKb / 1024).toFixed(2) + ' MB' : approxKb + ' KB';
+      return '<div class="import-slot-row">' +
+        '<span><strong>' + labels[k] + '</strong> — ' +
+        (cnt ? '<span class="badge-imported">' + cnt + ' chapters (' + sizeLabel + ')</span>' : '<span class="muted-sm">Empty</span>') +
+        '</span>' +
+        (cnt ? '<button type="button" class="btn-chip" data-clear-slot="' + k + '">Clear</button>' : '') +
+        '</div>';
+    }).join('');
+    statusEl.querySelectorAll('[data-clear-slot]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var slot = btn.dataset.clearSlot;
+        state.userImports[slot] = {};
+        Promise.resolve(window.VERBUM_IDB ? window.VERBUM_IDB.clearSlot(slot) : true).then(function () {
+          renderSourcesSettings();
+          renderBookList();
+          renderReader();
+          renderCommentary();
+          toast('Cleared ' + slot.toUpperCase() + ' slot.');
+        });
+      });
+    });
+
+    $('apiBibleKeyInput').value = state.apiSettings.apiBibleKey || '';
+    $('apiBibleIdInput').value = state.apiSettings.apiBibleId || '';
+    $('aiEndpointInput').value = state.apiSettings.aiEndpoint || '';
+    $('aiModelInput').value = state.apiSettings.aiModel || 'gpt-4o-mini';
+    $('aiKeyInput').value = state.apiSettings.aiKey || '';
+
+    var aiReady = !!(state.apiSettings.aiKey && state.apiSettings.aiEndpoint);
+    $('generateWithAIBtn').classList.toggle('hidden', !aiReady);
+    $('engineModeBadge').textContent = aiReady ? 'Offline + AI Ready' : 'Offline Engine';
+  }
+
+  function applyImportedJson(raw) {
+    try {
+      var obj = JSON.parse(raw);
+      var target = $('importTargetSelect').value;
+      var keys = Object.keys(obj);
+      if (!keys.length) { toast('JSON object is empty.'); return; }
+      var merged = Object.assign({}, state.userImports[target] || {}, obj);
+      state.userImports[target] = merged;
+      Promise.resolve(window.VERBUM_IDB ? window.VERBUM_IDB.setSlot(target, merged) : true).then(function () {
+        if (target === 'niv') {
+          state.translation = 'NIV';
+          saveState();
+        }
+        renderSourcesSettings();
+        renderBookList();
+        renderReader();
+        renderCommentary();
+        toast('Imported ' + keys.length + ' chapter(s) into ' + target.toUpperCase() + ' (IndexedDB)!');
+      }).catch(function (err) {
+        toast('Could not save to IndexedDB: ' + err.message);
+      });
+    } catch (e) {
+      toast('Invalid JSON format. Download the template to see expected structure.');
+    }
+  }
+
+  function handlePdfBibleUpload(file) {
+    if (!file || !window.PDF_BIBLE_IMPORTER) return;
+    var startPage = Math.max(1, Number($('pdfStartPageInput').value) || 1);
+    var target = $('pdfTargetSelect').value || 'niv';
+    var wrap = $('pdfImportProgressWrap');
+    var bar = $('pdfImportProgressBar');
+    var txt = $('pdfImportProgressText');
+    wrap.classList.remove('hidden');
+    bar.style.width = '2%';
+    txt.textContent = 'Loading PDF engine & analyzing 2-column layout...';
+
+    window.PDF_BIBLE_IMPORTER.parseFile(file, {
+      startPage: startPage,
+      onProgress: function (page, total, chCount) {
+        var pct = Math.max(3, Math.round((page / total) * 100));
+        bar.style.width = pct + '%';
+        txt.textContent = 'Scanning page ' + page + ' of ' + total + ' (' + chCount + ' chapters detected)...';
+      }
+    }).then(function (result) {
+      var stats = result.stats;
+      if (!stats.chapters) {
+        txt.textContent = 'No structured chapters detected. Try setting Start Page past TOC, or run tools/convert_2col_bible_pdf.py.';
+        toast('No chapters detected in PDF.');
+        return;
+      }
+      var merged = Object.assign({}, state.userImports[target] || {}, result.data);
+      state.userImports[target] = merged;
+      return window.VERBUM_IDB.setSlot(target, merged).then(function () {
+        bar.style.width = '100%';
+        txt.textContent = 'Done! Imported ' + stats.books + ' books, ' + stats.chapters + ' chapters, ' + stats.verses.toLocaleString() + ' verses into ' + target.toUpperCase() + '.';
+        if (target === 'niv') {
+          state.translation = 'NIV';
+          saveState();
+        }
+        renderSourcesSettings();
+        renderBookList();
+        renderReader();
+        renderCommentary();
+        toast('NIV PDF imported locally into IndexedDB (' + stats.chapters + ' chapters)!');
+      });
+    }).catch(function (err) {
+      txt.textContent = 'Error: ' + err.message;
+      toast('PDF import error — see status message.');
+    });
+  }
+
+  /* ==================== WIRE EVENTS ==================== */
+  var deferredInstallPrompt = null;
+
+  function initEvents() {
+    // Primary desktop & mobile nav tabs
+    document.querySelectorAll('.nav-tab, .mobile-tab').forEach(function (btn) {
+      btn.addEventListener('click', function () { switchTab(btn.dataset.tab); });
+    });
+    document.querySelector('.brand').addEventListener('click', function () { switchTab('study'); });
+
+    // Mobile drawers (Books & Commentaries)
+    var ob = $('openBooksDrawerBtn');
+    var oc = $('openCommentaryDrawerBtn');
+    var cb = $('closeBooksDrawerBtn');
+    var cc = $('closeCommentaryDrawerBtn');
+    var db = $('drawerBackdrop');
+    if (ob) ob.addEventListener('click', function () { openMobileDrawer('books'); });
+    if (oc) oc.addEventListener('click', function () { openMobileDrawer('commentary'); });
+    if (cb) cb.addEventListener('click', closeMobileDrawers);
+    if (cc) cc.addEventListener('click', closeMobileDrawers);
+    if (db) db.addEventListener('click', closeMobileDrawers);
+
+    // PWA Install Prompt (Android Chrome / Desktop Chromium)
+    var installBtn = $('installPwaBtn');
+    window.addEventListener('beforeinstallprompt', function (e) {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      if (installBtn) installBtn.classList.remove('hidden');
+    });
+    if (installBtn) {
+      installBtn.addEventListener('click', function () {
+        if (!deferredInstallPrompt) return;
+        deferredInstallPrompt.prompt();
+        deferredInstallPrompt.userChoice.then(function (res) {
+          if (res && res.outcome === 'accepted') {
+            installBtn.classList.add('hidden');
+            toast('Verbum Studio installed!');
+          }
+          deferredInstallPrompt = null;
+        });
+      });
+    }
+    window.addEventListener('appinstalled', function () {
+      if (installBtn) installBtn.classList.add('hidden');
+      var card = $('installMobileCard');
+      if (card) card.classList.add('hidden');
+    });
+
+    // Global search -> smart route (topic -> draft sermon, Strong's -> concordance, else draft)
+    $('globalSearchForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var q = $('globalSearchInput').value.trim();
+      if (!q) return;
+      if (/^[GH]\d{1,5}$/i.test(q)) {
+        $('concSearchInput').value = q;
+        switchTab('concordance');
+        renderConcordance();
+      } else {
+        launchSermonDraft(q);
+      }
+    });
+
+    // Theme & font controls
+    $('themeToggleBtn').addEventListener('click', function () {
+      state.theme = state.theme === 'dark' ? 'light' : 'dark';
+      applyThemeAndFont();
+      saveState();
+    });
+    $('fontIncBtn').addEventListener('click', function () {
+      state.readerSize = Math.min(26, state.readerSize + 1.5);
+      applyThemeAndFont();
+      saveState();
+    });
+    $('fontDecBtn').addEventListener('click', function () {
+      state.readerSize = Math.max(13, state.readerSize - 1.5);
+      applyThemeAndFont();
+      saveState();
+    });
+
+    // Book list filters
+    $('bookSearchInput').addEventListener('input', renderBookList);
+    $('testamentFilter').querySelectorAll('button').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        $('testamentFilter').querySelectorAll('button').forEach(function (x) { x.classList.remove('active'); });
+        btn.classList.add('active');
+        state.testamentFilter = btn.dataset.val;
+        renderBookList();
+      });
+    });
+
+    // Reader controls
+    $('prevChapterBtn').addEventListener('click', function () {
+      if (state.currentChapter > 1) openBook(state.currentBookId, state.currentChapter - 1);
+    });
+    $('nextChapterBtn').addEventListener('click', function () {
+      var meta = getBookMeta(state.currentBookId);
+      if (state.currentChapter < meta.chapters) openBook(state.currentBookId, state.currentChapter + 1);
+    });
+    $('translationSelect').addEventListener('change', function () {
+      state.translation = this.value;
+      saveState();
+      renderReader();
+    });
+    $('draftFromChapterBtn').addEventListener('click', function () {
+      var meta = getBookMeta(state.currentBookId);
+      launchSermonDraft(meta.name + ' ' + state.currentChapter);
+    });
+
+    // Verse actions
+    document.querySelectorAll('.hl-swatches .swatch').forEach(function (sw) {
+      sw.addEventListener('click', function () {
+        if (!state.selectedVerse) return;
+        var key = state.currentBookId + ':' + state.currentChapter + ':' + state.selectedVerse;
+        if (sw.dataset.hl === 'none') delete state.highlights[key];
+        else state.highlights[key] = sw.dataset.hl;
+        saveState();
+        updateLibraryBadge();
+        renderReader();
+      });
+    });
+    $('verseBookmarkBtn').addEventListener('click', function () {
+      if (!state.selectedVerse) return;
+      var key = state.currentBookId + ':' + state.currentChapter + ':' + state.selectedVerse;
+      var idx = state.bookmarks.findIndex(function (b) { return b.refKey === key; });
+      if (idx >= 0) {
+        state.bookmarks.splice(idx, 1);
+        toast('Bookmark removed.');
+      } else {
+        state.bookmarks.unshift({
+          refKey: key,
+          refLabel: window.SERMON_ENGINE.formatRefLabel(key),
+          text: window.SERMON_ENGINE.getVerseText(key),
+          savedAt: new Date().toISOString()
+        });
+        toast('Verse bookmarked!');
+      }
+      saveState();
+      updateLibraryBadge();
+      renderReader();
+    });
+    $('verseNoteBtn').addEventListener('click', function () {
+      if (!state.selectedVerse) return;
+      openNoteModal(state.currentBookId + ':' + state.currentChapter + ':' + state.selectedVerse);
+    });
+    $('verseDraftBtn').addEventListener('click', function () {
+      if (!state.selectedVerse) return;
+      var key = state.currentBookId + ':' + state.currentChapter + ':' + state.selectedVerse;
+      launchSermonDraft(window.SERMON_ENGINE.formatRefLabel(key));
+    });
+
+    // Commentary tabs
+    document.querySelectorAll('.c-tab').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        state.activeCommentary = btn.dataset.ctab;
+        saveState();
+        renderCommentary();
+      });
+    });
+
+    // Note modal
+    $('closeNoteModalBtn').addEventListener('click', closeNoteModal);
+    $('cancelNoteBtn').addEventListener('click', closeNoteModal);
+    $('saveNoteBtn').addEventListener('click', function () {
+      if (!editingNoteRef) return;
+      var txt = $('noteModalText').value.trim();
+      if (!txt) { delete state.notes[editingNoteRef]; }
+      else {
+        state.notes[editingNoteRef] = {
+          refLabel: window.SERMON_ENGINE.formatRefLabel(editingNoteRef),
+          text: txt,
+          updatedAt: new Date().toISOString()
+        };
+      }
+      saveState();
+      updateLibraryBadge();
+      renderReader();
+      renderCommentary();
+      if ($('tab-library').classList.contains('active')) renderLibrary();
+      closeNoteModal();
+      toast('Note saved.');
+    });
+    $('deleteNoteBtn').addEventListener('click', function () {
+      if (!editingNoteRef) return;
+      delete state.notes[editingNoteRef];
+      saveState();
+      updateLibraryBadge();
+      renderReader();
+      renderCommentary();
+      if ($('tab-library').classList.contains('active')) renderLibrary();
+      closeNoteModal();
+      toast('Note deleted.');
+    });
+
+    // Concordance
+    $('concSearchBtn').addEventListener('click', renderConcordance);
+    $('concSearchInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') renderConcordance(); });
+    $('concClearBtn').addEventListener('click', function () { $('concSearchInput').value = ''; renderConcordance(); });
+    $('concDraftBtn').addEventListener('click', function () { launchSermonDraft($('concSearchInput').value.trim() || 'Grace'); });
+    $('concFilters').querySelectorAll('button').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        $('concFilters').querySelectorAll('button').forEach(function (x) { x.classList.remove('active'); });
+        btn.classList.add('active');
+        state.concFilter = btn.dataset.filter;
+        renderConcordance();
+      });
+    });
+
+    // Sermon Maker
+    $('quickTopicChips').querySelectorAll('button').forEach(function (chip) {
+      chip.addEventListener('click', function () {
+        $('sermonQueryInput').value = chip.dataset.topic;
+        handleGenerateSermon();
+      });
+    });
+    $('generateSermonBtn').addEventListener('click', handleGenerateSermon);
+    $('generateWithAIBtn').addEventListener('click', handleEnhanceWithAI);
+
+    $('downloadPdfBtn').addEventListener('click', function () {
+      if (!currentSermon) handleGenerateSermon();
+      var bytes = window.PDF_GEN.downloadPDF(currentSermon);
+      toast('PDF downloaded (' + Math.round(bytes / 1024) + ' KB)!');
+    });
+    $('printSermonBtn').addEventListener('click', function () {
+      window.print();
+    });
+    $('saveSermonBtn').addEventListener('click', function () {
+      if (!currentSermon) return;
+      var copy = JSON.parse(JSON.stringify(currentSermon));
+      copy.savedAt = new Date().toISOString();
+      state.savedSermons.unshift(copy);
+      saveState();
+      updateLibraryBadge();
+      toast('Sermon saved to My Library!');
+    });
+    $('exportMdBtn').addEventListener('click', function () {
+      if (!currentSermon) return;
+      var md = window.SERMON_ENGINE.sermonToMarkdown(currentSermon);
+      var blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = (currentSermon.title || 'sermon').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 50) + '.md';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { document.body.removeChild(a); URL.revokeObjectURL(url); }, 250);
+      toast('Markdown exported!');
+    });
+    $('copySermonBtn').addEventListener('click', function () {
+      if (!currentSermon) return;
+      var md = window.SERMON_ENGINE.sermonToMarkdown(currentSermon);
+      navigator.clipboard.writeText(md).then(function () { toast('Sermon copied to clipboard!'); });
+    });
+
+    // Library backup/restore
+    $('backupLibraryBtn').addEventListener('click', function () {
+      var data = JSON.stringify({
+        savedSermons: state.savedSermons,
+        bookmarks: state.bookmarks,
+        highlights: state.highlights,
+        notes: state.notes
+      }, null, 2);
+      var blob = new Blob([data], { type: 'application/json' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'verbum-studio-library-backup.json';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { document.body.removeChild(a); URL.revokeObjectURL(url); }, 250);
+      toast('Backup JSON downloaded.');
+    });
+    $('restoreLibraryInput').addEventListener('change', function (e) {
+      var file = e.target.files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        try {
+          var parsed = JSON.parse(reader.result);
+          if (parsed.savedSermons) state.savedSermons = parsed.savedSermons;
+          if (parsed.bookmarks) state.bookmarks = parsed.bookmarks;
+          if (parsed.highlights) state.highlights = parsed.highlights;
+          if (parsed.notes) state.notes = parsed.notes;
+          saveState();
+          updateLibraryBadge();
+          renderLibrary();
+          toast('Library restored!');
+        } catch (err) {
+          toast('Could not parse backup JSON.');
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    // Import & API Settings
+    var pdfInput = $('pdfBibleFileInput');
+    if (pdfInput) {
+      pdfInput.addEventListener('change', function (e) {
+        var file = e.target.files[0];
+        if (file) handlePdfBibleUpload(file);
+        e.target.value = '';
+      });
+    }
+    $('importApplyBtn').addEventListener('click', function () {
+      var raw = $('importJsonArea').value.trim();
+      if (!raw) { toast('Paste JSON data first or pick a file.'); return; }
+      applyImportedJson(raw);
+    });
+    $('importFileInput').addEventListener('change', function (e) {
+      var file = e.target.files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        $('importJsonArea').value = reader.result;
+        applyImportedJson(reader.result);
+      };
+      reader.readAsText(file);
+    });
+    $('downloadTemplateBtn').addEventListener('click', function () {
+      var target = $('importTargetSelect').value;
+      var sample = target === 'niv'
+        ? { "psa:23": { "1": "(Paste your licensed NIV verse 1 here)", "2": "(Verse 2 here)" } }
+        : { "psa:23": { "overview": "(Paste your licensed commentary overview here)", "notes": { "1": "(Verse 1 note)" } } };
+      var blob = new Blob([JSON.stringify(sample, null, 2)], { type: 'application/json' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = target + '-import-template.json';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { document.body.removeChild(a); URL.revokeObjectURL(url); }, 250);
+    });
+    $('saveApiSettingsBtn').addEventListener('click', function () {
+      state.apiSettings = {
+        apiBibleKey: $('apiBibleKeyInput').value.trim(),
+        apiBibleId: $('apiBibleIdInput').value.trim(),
+        aiEndpoint: $('aiEndpointInput').value.trim(),
+        aiModel: $('aiModelInput').value.trim() || 'gpt-4o-mini',
+        aiKey: $('aiKeyInput').value.trim()
+      };
+      saveState();
+      renderSourcesSettings();
+      toast('Settings saved locally in browser.');
+    });
+    $('clearApiSettingsBtn').addEventListener('click', function () {
+      state.apiSettings = { apiBibleKey: '', apiBibleId: '', aiEndpoint: '', aiModel: 'gpt-4o-mini', aiKey: '' };
+      saveState();
+      renderSourcesSettings();
+      toast('API keys cleared.');
+    });
+  }
+
+  /* ==================== BOOTSTRAP ==================== */
+  applyThemeAndFont();
+  initEvents();
+  renderBookList();
+  renderReader();
+  renderCommentary();
+  renderSourcesSettings();
+  updateLibraryBadge();
+
+  // Pre-seed a welcoming initial sermon draft so the Sermon Maker looks rich immediately
+  $('sermonQueryInput').value = 'grace';
+  currentSermon = window.SERMON_ENGINE.generateSermon({
+    query: 'grace',
+    style: 'Expository',
+    length: 'standard',
+    audience: 'General Congregation',
+    tone: 'Warm & Pastoral',
+    userImports: state.userImports,
+    preferNiv: (state.translation === 'NIV' || state.translation === 'PARALLEL')
+  });
+  renderSermonManuscript(currentSermon);
+
+  // Handle PWA Home Screen shortcut hash (#sermon, #concordance, #library, #sources)
+  var initHash = (location.hash || '').replace('#', '').toLowerCase();
+  if (['study', 'concordance', 'sermon', 'library', 'sources'].indexOf(initHash) !== -1) {
+    switchTab(initHash);
+  }
+
+  // Register Service Worker safely only on HTTPS / localhost (never throws on desktop file://)
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    navigator.serviceWorker.register('sw.js').catch(function () { /* ignore in restricted webviews */ });
+  }
+
+  // Hide install instructions banner if already running standalone as an installed app
+  if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true) {
+    var ic = $('installMobileCard');
+    if (ic) ic.classList.add('hidden');
+  }
+
+  // Hydrate large imported Bibles/commentaries asynchronously from IndexedDB
+  hydrateImportsFromIDB().then(function () {
+    renderBookList();
+    renderReader();
+    renderCommentary();
+    renderSourcesSettings();
+  });
+})();
