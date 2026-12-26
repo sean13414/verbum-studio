@@ -1,5 +1,5 @@
 /* Verbum Studio — Offline-First Service Worker (iOS Safari & Android Chrome PWA) */
-const CACHE_NAME = 'verbum-studio-v2';
+const CACHE_NAME = 'verbum-studio-v3';
 
 const CORE_ASSETS = [
   './',
@@ -10,16 +10,16 @@ const CORE_ASSETS = [
   './pdf-bible-importer.js',
   './pdf-generator.js',
   './sermon-engine.js',
-  './data/bible-meta.js',
-  './data/scripture-corpus.js',
-  './data/commentaries.js',
-  './data/concordance.js',
+  './bible-meta.js',
+  './scripture-corpus.js',
+  './commentaries.js',
+  './concordance.js',
   './manifest.webmanifest',
-  './icons/icon.svg',
-  './icons/icon-180.png',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-  './icons/icon-maskable-512.png'
+  './icon.svg',
+  './icon-180.png',
+  './icon-192.png',
+  './icon-512.png',
+  './icon-maskable-512.png'
 ];
 
 self.addEventListener('install', (event) => {
