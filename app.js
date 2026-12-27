@@ -1049,29 +1049,37 @@
     el.setAttribute('dir', s.isRtl ? 'rtl' : 'ltr');
     var transTag = String(s.translation || 'KJV').indexOf('NIV') !== -1 ? 'NIV' : 'KJV';
     var pacing = s.pacing || { totalMinutes: 30, introMin: 4, pointMin: 7, conclusionMin: 5, tableRows: [] };
+    var L = (s.uiLabels) || (window.SERMON_TRANSLATOR ? window.SERMON_TRANSLATOR.getUiLabels(s.lang || 'en') : null) || {
+      outlineSuffix: 'MINUTE SERMON OUTLINE', primaryText: 'Primary Text', supporting: 'Supporting',
+      movement: 'Movement', scriptureFocus: 'Scripture Focus', pacing: 'Pacing',
+      primaryReading: 'PRIMARY READING', bigIdea: 'Big Idea', minutes: 'Minutes', minShort: 'min',
+      discussion: 'Discussion Questions', closingPrayer: 'Closing Prayer', wordStudy: 'Word Study',
+      commentaries: 'Commentary Perspectives', illustration: 'Sermon Illustration', notes: 'Additional Preacher Notes'
+    };
     var langBadge = (s.lang && s.lang !== 'en') ? '<span class="ms-lang-pill">' + escapeHtml(s.langNative || s.langName || s.lang) + '</span>' : '';
 
     var html = '<div class="ms-banner model-banner">' +
-      '<div class="ms-kicker">' + escapeHtml(pacing.totalMinutes + '-MINUTE ' + String(s.style || 'SERMON').toUpperCase() + ' OUTLINE') + langBadge + '</div>' +
+      '<div class="ms-kicker">' + escapeHtml(pacing.totalMinutes + ' ' + L.outlineSuffix) + langBadge + '</div>' +
       '<h1 class="ms-title editable" contenteditable="true" data-bind="title">' + escapeHtml(s.title) + '</h1>' +
-      '<p class="ms-inline-meta"><strong>Primary Text:</strong> ' + escapeHtml(s.primaryRefLabel + ' (' + transTag + ')') +
-      (s.supportRefs && s.supportRefs.length ? ' <span class="ms-sep">|</span> <strong>Supporting:</strong> ' + escapeHtml(s.supportRefs.slice(0, 4).join('; ')) : '') +
+      '<p class="ms-inline-meta"><strong>' + escapeHtml(L.primaryText) + ':</strong> ' + escapeHtml(s.primaryRefLabel + ' (' + transTag + ')') +
+      (s.supportRefs && s.supportRefs.length ? ' <span class="ms-sep">|</span> <strong>' + escapeHtml(L.supporting) + ':</strong> ' + escapeHtml(s.supportRefs.slice(0, 4).join('; ')) : '') +
       '</p></div>';
 
     // Pacing Overview Table
     if (pacing.tableRows && pacing.tableRows.length) {
       html += '<div class="ms-table-wrap"><table class="ms-pacing-table"><thead><tr>' +
-        '<th>Movement</th><th>Scripture Focus</th><th>Pacing</th></tr></thead><tbody>' +
+        '<th>' + escapeHtml(L.movement) + '</th><th>' + escapeHtml(L.scriptureFocus) + '</th><th>' + escapeHtml(L.pacing) + '</th></tr></thead><tbody>' +
         pacing.tableRows.map(function (r) {
+          var localizedMin = String(r.pacing || '').replace(/\bmin\b/i, L.minShort);
           return '<tr><td>' + escapeHtml(r.movement) + '</td><td class="ms-pt-script">' + escapeHtml(r.scripture) +
-            '</td><td class="ms-pt-min">' + escapeHtml(r.pacing) + '</td></tr>';
+            '</td><td class="ms-pt-min">' + escapeHtml(localizedMin) + '</td></tr>';
         }).join('') +
         '</tbody></table></div>';
     }
 
     // Primary Reading Callout
     if (s.scriptureText) {
-      html += '<div class="ms-callout burgundy"><div class="ms-callout-label">PRIMARY READING &mdash; ' +
+      html += '<div class="ms-callout burgundy"><div class="ms-callout-label">' + escapeHtml(L.primaryReading) + ' &mdash; ' +
         escapeHtml(s.primaryRefLabel + ' (' + transTag + ')') + '</div>' +
         '<div style="font-style:italic;">' + escapeHtml(s.scriptureText) + '</div></div>';
     }
@@ -1079,8 +1087,8 @@
     // Introduction
     html += '<div class="ms-section"><div class="ms-move-head">' +
       '<h3>' + escapeHtml(s.introTitle || 'Introduction: Opening the Text') + '</h3>' +
-      '<span class="ms-min-label">' + escapeHtml(pacing.introMin + ' Minutes') + '</span></div>' +
-      '<p><strong>Big Idea:</strong> <span class="editable" contenteditable="true" data-bind="bigIdea">' + escapeHtml(s.bigIdea) + '</span></p>' +
+      '<span class="ms-min-label">' + escapeHtml(pacing.introMin + ' ' + L.minutes) + '</span></div>' +
+      '<p><strong>' + escapeHtml(L.bigIdea) + ':</strong> <span class="editable" contenteditable="true" data-bind="bigIdea">' + escapeHtml(s.bigIdea) + '</span></p>' +
       (s.introBullets && s.introBullets.length
         ? '<ul class="ms-model-bullets">' + s.introBullets.map(function (b) {
             return '<li><strong>' + escapeHtml(b.label) + ':</strong> ' + escapeHtml(b.text) + '</li>';
@@ -1093,7 +1101,7 @@
       var cleanTitle = String(p.title || ('Point ' + (i + 1))).replace(/^\d+\.\s*/, '');
       html += '<div class="ms-section"><div class="ms-move-head">' +
         '<h3>' + (i + 1) + '. <span class="editable" contenteditable="true" data-pt-idx="' + i + '" data-pt-field="title">' + escapeHtml(cleanTitle) + '</span></h3>' +
-        '<span class="ms-min-label">' + escapeHtml((p.minutes || pacing.pointMin || 7) + ' Minutes') + '</span></div>';
+        '<span class="ms-min-label">' + escapeHtml((p.minutes || pacing.pointMin || 7) + ' ' + L.minutes) + '</span></div>';
 
       if (p.verseText || p.supportVerseText) {
         html += '<div class="ms-quote-stack">';
@@ -1121,8 +1129,8 @@
 
     // Conclusion
     html += '<div class="ms-section"><div class="ms-move-head">' +
-      '<h3>' + escapeHtml(s.conclusionTitle || 'Conclusion: Our Response') + '</h3>' +
-      '<span class="ms-min-label">' + escapeHtml(pacing.conclusionMin + ' Minutes') + '</span></div>';
+      '<h3>' + escapeHtml(s.conclusionTitle || L.conclusion) + '</h3>' +
+      '<span class="ms-min-label">' + escapeHtml(pacing.conclusionMin + ' ' + L.minutes) + '</span></div>';
     if (s.conclusionVerseText && s.conclusionRefLabel) {
       html += '<div class="ms-quote-stack"><div class="ms-quote-ref">' + escapeHtml(s.conclusionRefLabel + ' (' + transTag + ')') + '</div>' +
         '<div class="ms-quote-txt">&ldquo;' + escapeHtml(s.conclusionVerseText) + '&rdquo;</div></div>';
@@ -1135,16 +1143,16 @@
 
     // Optional Study Appendix
     if (s.illustration) {
-      html += '<div class="ms-section"><div class="ms-move-head"><h3>Sermon Illustration</h3><span class="ms-min-label">Optional</span></div>' +
+      html += '<div class="ms-section"><div class="ms-move-head"><h3>' + escapeHtml(L.illustration) + '</h3><span class="ms-min-label">Optional</span></div>' +
         '<div class="ms-callout"><div class="editable" contenteditable="true" data-bind="illustration" style="font-style:italic;">' + escapeHtml(s.illustration) + '</div></div></div>';
     }
     if (s.wordStudy) {
       var ws = s.wordStudy;
-      html += '<div class="ms-section"><div class="ms-move-head"><h3>Word Study: ' + escapeHtml(ws.english) + ' (' + escapeHtml(ws.strongs) + ')</h3><span class="ms-min-label">' + escapeHtml(ws.lang) + '</span></div>' +
+      html += '<div class="ms-section"><div class="ms-move-head"><h3>' + escapeHtml(L.wordStudy) + ': ' + escapeHtml(ws.english) + ' (' + escapeHtml(ws.strongs) + ')</h3><span class="ms-min-label">' + escapeHtml(ws.lang) + '</span></div>' +
         '<ul class="ms-model-bullets"><li><strong>' + escapeHtml(ws.term + ' ' + ws.original + ' (' + ws.pron + ')') + ':</strong> ' + escapeHtml(ws.definition + ' ' + ws.theology) + '</li></ul></div>';
     }
     if (s.commentaries && s.commentaries.length) {
-      html += '<div class="ms-section"><div class="ms-move-head"><h3>Commentary Perspectives</h3><span class="ms-min-label">Study Desk</span></div>';
+      html += '<div class="ms-section"><div class="ms-move-head"><h3>' + escapeHtml(L.commentaries) + '</h3><span class="ms-min-label">Study Desk</span></div>';
       s.commentaries.forEach(function (c) {
         html += '<div class="ms-comm-item"><div class="ms-comm-head">' + escapeHtml(c.name) +
           ' <span class="muted-sm">[' + escapeHtml(c.badge) + ']</span></div>' +
@@ -1153,15 +1161,15 @@
       html += '</div>';
     }
     if (s.questions && s.questions.length) {
-      html += '<div class="ms-section"><div class="ms-move-head"><h3>Discussion Questions</h3><span class="ms-min-label">Small Group</span></div><ol>' +
+      html += '<div class="ms-section"><div class="ms-move-head"><h3>' + escapeHtml(L.discussion) + '</h3><span class="ms-min-label">Small Group</span></div><ol>' +
         s.questions.map(function (q) { return '<li>' + escapeHtml(q) + '</li>'; }).join('') + '</ol></div>';
     }
     if (s.prayer) {
-      html += '<div class="ms-section"><div class="ms-move-head"><h3>Closing Prayer</h3><span class="ms-min-label">Benediction</span></div>' +
+      html += '<div class="ms-section"><div class="ms-move-head"><h3>' + escapeHtml(L.closingPrayer) + '</h3><span class="ms-min-label">Benediction</span></div>' +
         '<div class="ms-callout burgundy"><div style="font-style:italic;" class="editable" contenteditable="true" data-bind="prayer">' + escapeHtml(s.prayer) + '</div></div></div>';
     }
 
-    html += '<div class="ms-section"><h3>Additional Preacher Notes</h3>' +
+    html += '<div class="ms-section"><h3>' + escapeHtml(L.notes) + '</h3>' +
       '<textarea id="sermonCustomNotes" class="ms-notes-box" rows="3" placeholder="Add personal stories, local announcements, or delivery cues (included in PDF download)...">' + escapeHtml(s.customNotes || '') + '</textarea></div>';
 
     if (s.supportRefs && s.supportRefs.length) {

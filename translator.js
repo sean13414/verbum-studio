@@ -1,19 +1,20 @@
-/* Indian Language Sermon Translator
- * Supports 11 major Indian languages: Hindi, Telugu, Tamil, Kannada, Malayalam,
- * Bengali, Marathi, Gujarati, Punjabi, Odia, and Urdu (RTL).
+/* Native, Free (Thought-for-Thought) Indian Language Sermon Translator
+ * Special emphasis on authentic, pulpit-ready Telugu (తెలుగు) Christian register,
+ * plus natural pastoral phrasing for Hindi, Tamil, Kannada, Malayalam, Bengali,
+ * Marathi, Gujarati, Punjabi, Odia, and Urdu (RTL).
  *
- * Uses your configured Google Gemini / OpenAI key when available for natural,
- * pastoral-quality translation in a single JSON call.
- * Falls back automatically to the free MyMemory Translation API (no key required)
- * so translation works immediately for every user online.
+ * Translation order (all 100% free options!):
+ *  1. Configured Google Gemini AI (free tier key) -> richest native thought-for-thought preaching translation
+ *  2. Free Google Translate gtx endpoint (no key needed) -> far smoother Telugu/Indic phrasing than MyMemory
+ *  3. Free MyMemory API fallback (no key needed) -> backup if primary endpoint is blocked
  */
 (function (global) {
   'use strict';
 
   var LANGUAGES = [
     { code: 'en', name: 'English', native: 'English (Original)', rtl: false },
-    { code: 'hi', name: 'Hindi', native: 'हिन्दी (Hindi)', rtl: false },
     { code: 'te', name: 'Telugu', native: 'తెలుగు (Telugu)', rtl: false },
+    { code: 'hi', name: 'Hindi', native: 'हिन्दी (Hindi)', rtl: false },
     { code: 'ta', name: 'Tamil', native: 'தமிழ் (Tamil)', rtl: false },
     { code: 'kn', name: 'Kannada', native: 'ಕನ್ನಡ (Kannada)', rtl: false },
     { code: 'ml', name: 'Malayalam', native: 'മലയാളം (Malayalam)', rtl: false },
@@ -25,8 +26,118 @@
     { code: 'ur', name: 'Urdu', native: 'اردو (Urdu)', rtl: true }
   ];
 
+  /* Localized structural UI labels for the 30-Minute Sermon Outline */
+  var UI_LABELS = {
+    en: {
+      outlineSuffix: 'MINUTE SERMON OUTLINE', primaryText: 'Primary Text', supporting: 'Supporting',
+      movement: 'Movement', scriptureFocus: 'Scripture Focus', pacing: 'Pacing',
+      primaryReading: 'PRIMARY READING', bigIdea: 'Big Idea',
+      minutes: 'Minutes', minShort: 'min', intro: 'Introduction', conclusion: 'Conclusion',
+      discussion: 'Discussion Questions', closingPrayer: 'Closing Prayer', wordStudy: 'Word Study',
+      commentaries: 'Commentary Perspectives', illustration: 'Sermon Illustration', notes: 'Additional Preacher Notes'
+    },
+    te: {
+      outlineSuffix: 'నిమిషాల ప్రసంగ రూపరేఖ', primaryText: 'ప్రధాన వాక్యం', supporting: 'సహాయక వాక్యాలు',
+      movement: 'భాగం', scriptureFocus: 'వాక్య ఆధారం', pacing: 'సమయం',
+      primaryReading: 'ప్రధాన వాక్య భాగం', bigIdea: 'కేంద్ర సత్యం',
+      minutes: 'నిమిషాలు', minShort: 'నిమి', intro: 'ఉపోద్ఘాతం', conclusion: 'ముగింపు',
+      discussion: 'ధ్యాన ప్రశ్నలు', closingPrayer: 'ముగింపు ప్రార్థన', wordStudy: 'పద అధ్యయనం',
+      commentaries: 'వ్యాఖ్యాన దృక్కోణాలు', illustration: 'ఉదాహరణ', notes: 'బోధకుని గమనికలు'
+    },
+    hi: {
+      outlineSuffix: 'मिनट उपदेश रूपरेखा', primaryText: 'मुख्य पाठ', supporting: 'सहायक वचन',
+      movement: 'भाग', scriptureFocus: 'वचन आधार', pacing: 'समय',
+      primaryReading: 'मुख्य वचन पाठ', bigIdea: 'मुख्य विचार',
+      minutes: 'मिनट', minShort: 'मि.', intro: 'भूमिका', conclusion: 'निष्कर्ष',
+      discussion: 'चर्चा प्रश्न', closingPrayer: 'समापन प्रार्थना', wordStudy: 'शब्द अध्ययन',
+      commentaries: 'टीका दृष्टिकोण', illustration: 'दृष्टांत', notes: 'प्रचारक टिप्पणी'
+    },
+    ta: {
+      outlineSuffix: 'நிமிட பிரசங்க வடிவம்', primaryText: 'முதன்மை வசனம்', supporting: 'துணை வசனங்கள்',
+      movement: 'பகுதி', scriptureFocus: 'வசன ஆதாரம்', pacing: 'நேரம்',
+      primaryReading: 'முதன்மை வேத வாசிப்பு', bigIdea: 'மையக் கருத்து',
+      minutes: 'நிமிடங்கள்', minShort: 'நிமி', intro: 'அறிமுகம்', conclusion: 'முடிவுரை',
+      discussion: 'சிந்தனைக் கேள்விகள்', closingPrayer: 'நிறைவு ஜெபம்', wordStudy: 'சொல் ஆய்வு',
+      commentaries: 'விளக்கவுரைகள்', illustration: 'உதாரணம்', notes: 'பிரசங்கியார் குறிப்புகள்'
+    },
+    kn: {
+      outlineSuffix: 'ನಿಮಿಷಗಳ ಪ್ರಸಂಗ ರೂಪರೇಖೆ', primaryText: 'ಮುಖ್ಯ ವಾಕ್ಯ', supporting: 'ಪೂರಕ ವಾಕ್ಯಗಳು',
+      movement: 'ಭಾಗ', scriptureFocus: 'ವಾಕ್ಯಾಧಾರ', pacing: 'ಸಮಯ',
+      primaryReading: 'ಮುಖ್ಯ ವಾಕ್ಯಭಾಗ', bigIdea: 'ಕೇಂದ್ರ ಸತ್ಯ',
+      minutes: 'ನಿಮಿಷಗಳು', minShort: 'ನಿಮಿ', intro: 'ಪೀಠಿಕೆ', conclusion: 'ಮುಕ್ತಾಯ',
+      discussion: 'ಚರ್ಚಾ ಪ್ರಶ್ನೆಗಳು', closingPrayer: 'ಮುಕ್ತಾಯ ಪ್ರಾರ್ಥನೆ', wordStudy: 'ಪದ ಅಧ್ಯಯನ',
+      commentaries: 'ವ್ಯಾಖ್ಯಾನಗಳು', illustration: 'ಉದಾಹರಣೆ', notes: 'ಬೋಧಕರ ಟಿಪ್ಪಣಿಗಳು'
+    },
+    ml: {
+      outlineSuffix: 'മിനിറ്റ് പ്രസംഗ രൂപരേഖ', primaryText: 'പ്രധാന വാക്യം', supporting: 'സഹായ വാക്യങ്ങൾ',
+      movement: 'ഭാഗം', scriptureFocus: 'തിരുവചന ആധാരം', pacing: 'സമയം',
+      primaryReading: 'പ്രധാന വചനഭാഗം', bigIdea: 'കേന്ദ്ര ആശയം',
+      minutes: 'മിനിറ്റ്', minShort: 'മിനി', intro: 'ആമുഖം', conclusion: 'ഉപസംഹാരം',
+      discussion: 'ചർച്ചാ ചോദ്യങ്ങൾ', closingPrayer: 'സമാപന പ്രാർത്ഥന', wordStudy: 'പദ പഠനം',
+      commentaries: 'വ്യാഖ്യാനങ്ങൾ', illustration: 'ഉദാഹരണം', notes: 'പ്രസംഗകന്റെ കുറിപ്പുകൾ'
+    }
+  };
+
+  /* Telugu pulpit book names & native church terminology guide */
+  var CHURCH_REGISTER_GUIDES = {
+    te: 'CRITICAL TELUGU PREACHING RULES (Follow strictly for truly native, heart-touching Andhra/Telangana church Telugu):\n' +
+        '- Perform a FREE, THOUGHT-FOR-THOUGHT (dynamic equivalence) translation — NEVER literal word-for-word English structure.\n' +
+        '- Sound like an experienced, warm Telugu pastor preaching from the pulpit (natural SOV cadence, expressive clarity, respectful address like "మనం" / "మీరు" / "ప్రియులారా").\n' +
+        '- Use authentic BSI Telugu Bible / church vocabulary:\n' +
+        '  grace = కృప | faith = విశ్వాసం | salvation = రక్షణ | gospel = సువార్త | forgiveness = క్షమాపణ | mercy = దయ / కరుణ | ' +
+        'prayer = ప్రార్థన | Holy Spirit = పరిశుద్ధాత్మ | eternal life = నిత్యజీవం | hope = నిరీక్షణ | peace = శాంతి | joy = ఆనందం | ' +
+        'cross = సిలువ | resurrection = పునరుత్థానం | repentance = పశ్చాత్తాపం | righteousness = నీతి | sin = పాపం | ' +
+        'humility = వినయం / దీనత్వం | obedience = విధేయత | fellowship = సహవాసం | church = సంఘం | blessing = ఆశీర్వాదం / దీవెన | ' +
+        'Word of God = దేవుని వాక్యం | worship = ఆరాధన | praise = స్తుతి | testimony = సాక్ష్యం | bondage/slavery = దాస్యం | freedom = స్వాతంత్ర్యం.\n' +
+        '- Use standard Telugu Bible book names inside reference strings where natural (ఆదికాండము, నిర్గమకాండము, కీర్తనలు, సామెతలు, యెషయా, మత్తయి, మార్కు, లూకా, యోహాను, అపొస్తలుల కార్యములు, రోమీయులకు, 1/2 కొరింథీయులకు, గలతీయులకు, ఎఫెసీయులకు, ఫిలిప్పీయులకు, కొలొస్సయులకు, హెబ్రీయులకు, యాకోబు, 1/2 పేతురు, ప్రకటన గ్రంథము).\n' +
+        '- Translate outline bullet labels naturally into Telugu pulpit phrases (e.g., "Core Truth" -> "ప్రధాన సత్యం", "Life Application" -> "జీవిత అన్వయం", "Scripture Connection" -> "వాక్య అనుసంధానం", "Call to Worship" -> "ఆరాధనకు పిలుపు", "Call to Action" -> "ఆచరణ పిలుపు", "Transition" -> "తదుపరి భాగం").',
+    hi: 'FREE, IDIOMATIC HINDI CHURCH REGISTER: Use warm, natural North Indian church Hindi (कृपा, विश्वास, उद्धार, सुसमाचार, क्षमा, दया, प्रार्थना, पवित्र आत्मा, अनन्त जीवन, आशा, शांति, क्रूस, पुनरुत्थान, पश्चात्ताप, धार्मिकता, नम्रता, आज्ञाकारिता, कलीसिया, परमेश्वर का वचन, जीवन में लागू करना). Avoid stiff literal phrasing.',
+    ta: 'FREE, IDIOMATIC TAMIL CHURCH REGISTER: Use natural, reverent BSI Tamil Bible / pulpit phrasing (கிருபை, விசுவாசம், இரட்சிப்பு, நற்செய்தி, மன்னிப்பு, இரக்கம், ஜெபம், பரிசுத்த ஆவியானவர், நித்திய ஜீவன், நம்பிக்கை, சமாதானம், சிலுவை, உயிர்த்தெழுதல், மனந்திரும்புதல், நீதி, தாழ்மை, கீழ்ப்படிதல், திருச்சபை, தேவ வார்த்தை). Avoid awkward literal word order.',
+    kn: 'FREE, IDIOMATIC KANNADA CHURCH REGISTER: Use warm, natural Karnataka church Kannada (ಕೃಪೆ, ನಂಬಿಕೆ, ರಕ್ಷಣೆ, ಸುವಾರ್ತೆ, ಕ್ಷಮೆ, ಕರುಣೆ, ಪ್ರಾರ್ಥನೆ, ಪವಿತ್ರಾತ್ಮ, ನಿತ್ಯಜೀವ, ನಿರೀಕ್ಷೆ, ಶಾಂತಿ, ಶಿಲುಬೆ, ಪುನರುತ್ಥಾನ, ಪಶ್ಚಾತ್ತಾಪ, ನೀತಿ, ವಿನಯ, ವಿಧೇಯತೆ, ಸಭೆ, ದೇವರ ವಾಕ್ಯ).',
+    ml: 'FREE, IDIOMATIC MALAYALAM CHURCH REGISTER: Use natural, reverent Kerala church Malayalam (കൃപ, വിശ്വാസം, രക്ഷ, സുവിശേഷം, ക്ഷമ, കരുണ, പ്രാർത്ഥന, പരിശുദ്ധാത്മാവ്, നിത്യജീവൻ, പ്രത്യാശ, സമാധാനം, കുരിശ്, പുനരുത്ഥാനം, മാനസാന്തരം, നീതി, താഴ്മ, അനുസരണം, സഭ, ദൈവവചനം).'
+  };
+
+  /* Quick native church-term polish for free MT outputs (especially Telugu!) */
+  function polishNativeChurchTerms(text, code) {
+    var s = String(text || '').trim();
+    if (!s) return s;
+    if (code === 'te') {
+      var fixes = [
+        [/\bBig Idea\b/gi, 'కేంద్ర సత్యం'],
+        [/Core Truth/gi, 'ప్రధాన సత్యం'],
+        [/Life Application/gi, 'జీవిత అన్వయం'],
+        [/Scripture Connection/gi, 'వాక్య అనుసంధానం'],
+        [/Call to Worship/gi, 'ఆరాధనకు పిలుపు'],
+        [/Call to Action/gi, 'ఆచరణ పిలుపు'],
+        [/Summary Verdict/gi, 'సారాంశ సత్యం'],
+        [/Context & Setting/gi, 'వాక్య సందర్భం'],
+        [/Transition/gi, 'తదుపరి భాగం'],
+        [/గ్రేస్/g, 'కృప'],
+        [/హోలీ స్పిరిట్/g, 'పరిశుద్ధాత్మ'],
+        [/పునరుజ్జీవనం/g, 'పునరుత్థానం'],
+        [/స్వరము|శుభవార్త/g, 'సువార్త'],
+        [/ప్రియమైన దేవుడు/g, 'పరలోకపు తండ్రీ'],
+        [/ఆమెన్\./g, 'ఆమేన్.'],
+        [/ప్రార్థన చేయండి\./g, 'ప్రార్థించుదాం.'],
+        [/ప్రార్థించండి:/g, 'ప్రార్థన:'],
+        [/జీవ అనువర్తనం/g, 'జీవిత అన్వయం'],
+        [/ప్రధాన ఆలోచన|పెద్ద ఆలోచన|గొప్ప ఆలోచన/g, 'కేంద్ర సత్యం'],
+        [/మౌలిక సత్యం/g, 'ప్రధాన సత్యం'],
+        [/బైబిల్/g, 'బైబిల్'],
+        [/దైవ సేవకుడు/g, 'బోధకుడు'],
+        [/ప్రియమైన స్నేహితులారా/g, 'ప్రియులారా']
+      ];
+      fixes.forEach(function (pair) { s = s.replace(pair[0], pair[1]); });
+    }
+    return s;
+  }
+
   function getLangInfo(code) {
     return LANGUAGES.find(function (l) { return l.code === code; }) || LANGUAGES[0];
+  }
+
+  function getUiLabels(code) {
+    return UI_LABELS[code] || UI_LABELS.en;
   }
 
   function extractTranslatablePayload(sermon) {
@@ -44,7 +155,7 @@
           bullets: (p.bullets || []).map(function (b) { return { label: b.label, text: b.text }; })
         };
       }),
-      scriptureText: (sermon.scriptureText || '').slice(0, 1200),
+      scriptureText: (sermon.scriptureText || '').slice(0, 1400),
       conclusionTitle: sermon.conclusionTitle || '',
       conclusionVerseText: sermon.conclusionVerseText || '',
       conclusionBullets: (sermon.conclusionBullets || []).map(function (b) { return { label: b.label, text: b.text }; }),
@@ -56,42 +167,50 @@
 
   function applyTranslatedPayload(baseSermon, tr, langInfo) {
     var clone = JSON.parse(JSON.stringify(baseSermon));
+    var p = function (v) { return polishNativeChurchTerms(v, langInfo.code); };
+
     clone.lang = langInfo.code;
     clone.langName = langInfo.name;
     clone.langNative = langInfo.native;
     clone.isRtl = !!langInfo.rtl;
+    clone.uiLabels = getUiLabels(langInfo.code);
 
-    if (tr.title) clone.title = tr.title;
-    if (tr.subtitle) clone.subtitle = tr.subtitle;
-    if (tr.bigIdea) clone.bigIdea = tr.bigIdea;
-    if (tr.introTitle) clone.introTitle = tr.introTitle;
-    if (tr.scriptureText) clone.scriptureText = tr.scriptureText;
-    if (Array.isArray(tr.introBullets) && tr.introBullets.length) clone.introBullets = tr.introBullets;
+    if (tr.title) clone.title = p(tr.title);
+    if (tr.subtitle) clone.subtitle = p(tr.subtitle);
+    if (tr.bigIdea) clone.bigIdea = p(tr.bigIdea);
+    if (tr.introTitle) clone.introTitle = p(tr.introTitle);
+    if (tr.scriptureText) clone.scriptureText = p(tr.scriptureText);
+    if (Array.isArray(tr.introBullets) && tr.introBullets.length) {
+      clone.introBullets = tr.introBullets.map(function (b) { return { label: p(b.label), text: p(b.text) }; });
+    }
     if (Array.isArray(tr.points) && tr.points.length) {
       clone.points = clone.points.map(function (orig, idx) {
         var tp = tr.points[idx];
         if (!tp) return orig;
         return Object.assign({}, orig, {
-          title: tp.title || orig.title,
-          verseText: tp.verseText || orig.verseText,
-          supportVerseText: tp.supportVerseText || orig.supportVerseText,
-          bullets: Array.isArray(tp.bullets) && tp.bullets.length ? tp.bullets : orig.bullets
+          title: tp.title ? p(tp.title) : orig.title,
+          verseText: tp.verseText ? p(tp.verseText) : orig.verseText,
+          supportVerseText: tp.supportVerseText ? p(tp.supportVerseText) : orig.supportVerseText,
+          bullets: Array.isArray(tp.bullets) && tp.bullets.length
+            ? tp.bullets.map(function (b) { return { label: p(b.label), text: p(b.text) }; })
+            : orig.bullets
         });
       });
     }
-    if (tr.conclusionTitle) clone.conclusionTitle = tr.conclusionTitle;
-    if (tr.conclusionVerseText) clone.conclusionVerseText = tr.conclusionVerseText;
-    if (Array.isArray(tr.conclusionBullets) && tr.conclusionBullets.length) clone.conclusionBullets = tr.conclusionBullets;
-    if (tr.illustration) clone.illustration = tr.illustration;
-    if (Array.isArray(tr.questions) && tr.questions.length) clone.questions = tr.questions;
-    if (tr.prayer) clone.prayer = tr.prayer;
+    if (tr.conclusionTitle) clone.conclusionTitle = p(tr.conclusionTitle);
+    if (tr.conclusionVerseText) clone.conclusionVerseText = p(tr.conclusionVerseText);
+    if (Array.isArray(tr.conclusionBullets) && tr.conclusionBullets.length) {
+      clone.conclusionBullets = tr.conclusionBullets.map(function (b) { return { label: p(b.label), text: p(b.text) }; });
+    }
+    if (tr.illustration) clone.illustration = p(tr.illustration);
+    if (Array.isArray(tr.questions) && tr.questions.length) clone.questions = tr.questions.map(p);
+    if (tr.prayer) clone.prayer = p(tr.prayer);
 
-    // Update pacing overview movement titles to match translated headings
     if (clone.pacing && Array.isArray(clone.pacing.tableRows)) {
       var rows = clone.pacing.tableRows;
       if (rows[0]) rows[0].movement = clone.introTitle || rows[0].movement;
-      (clone.points || []).forEach(function (p, i) {
-        if (rows[i + 1]) rows[i + 1].movement = (i + 1) + '. ' + String(p.title || '').replace(/^\d+\.\s*/, '');
+      (clone.points || []).forEach(function (pt, i) {
+        if (rows[i + 1]) rows[i + 1].movement = (i + 1) + '. ' + String(pt.title || '').replace(/^\d+\.\s*/, '');
       });
       if (rows.length >= 2) rows[rows.length - 1].movement = clone.conclusionTitle || rows[rows.length - 1].movement;
     }
@@ -100,9 +219,15 @@
 
   function translateViaAI(sermon, langInfo, apiSettings) {
     var payload = extractTranslatablePayload(sermon);
-    var prompt = 'Translate the following Christian sermon outline JSON faithfully into natural, warm, church-ready ' +
-      langInfo.name + ' (' + langInfo.native + '). Use reverent biblical/pastoral vocabulary familiar to ' + langInfo.name + '-speaking congregations. ' +
-      'Preserve the EXACT JSON structure and keys; translate ONLY the string values. Return valid JSON ONLY.\n\n' +
+    var registerGuide = CHURCH_REGISTER_GUIDES[langInfo.code] || (
+      'Perform a FREE, THOUGHT-FOR-THOUGHT (dynamic equivalence) translation into warm, natural, native ' +
+      langInfo.name + ' (' + langInfo.native + ') as spoken by a native pastor from the pulpit. ' +
+      'Avoid stiff literal word-for-word translation; use reverent, idiomatic Christian vocabulary familiar to ' + langInfo.name + ' churches.'
+    );
+    var prompt = 'You are a native ' + langInfo.name + '-speaking pastor and Bible translator.\n\n' +
+      registerGuide + '\n\n' +
+      'Translate the JSON string VALUES below faithfully in meaning and naturally in idiom — it must read as though originally written in ' + langInfo.name + ', NEVER like machine translation.\n' +
+      'Preserve the EXACT JSON structure and keys. Return valid JSON ONLY.\n\n' +
       JSON.stringify(payload);
 
     var endpoint = (apiSettings.aiEndpoint || '').trim();
@@ -117,7 +242,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.3, responseMimeType: 'application/json' }
+          generationConfig: { temperature: 0.45, responseMimeType: 'application/json' }
         })
       }).then(function (r) { if (!r.ok) throw new Error('Gemini HTTP ' + r.status); return r.json(); })
         .then(function (d) {
@@ -130,10 +255,10 @@
         body: JSON.stringify({
           model: apiSettings.aiModel || 'gpt-4o-mini',
           messages: [
-            { role: 'system', content: 'You are an expert Christian Bible & sermon translator. Return pure JSON only.' },
+            { role: 'system', content: 'You are a native pastor & Bible translator specializing in warm, idiomatic, free thought-for-thought sermon translation. Return pure JSON only.' },
             { role: 'user', content: prompt }
           ],
-          temperature: 0.3
+          temperature: 0.45
         })
       }).then(function (r) { if (!r.ok) throw new Error('AI HTTP ' + r.status); return r.json(); })
         .then(function (d) {
@@ -145,17 +270,29 @@
       if (!text) throw new Error('Empty translation response');
       var clean = String(text).replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
       var trObj = JSON.parse(clean);
-      return { sermon: applyTranslatedPayload(sermon, trObj, langInfo), engine: isGemini ? 'Gemini AI' : 'AI API' };
+      return { sermon: applyTranslatedPayload(sermon, trObj, langInfo), engine: isGemini ? 'Gemini AI (Native Free Translation)' : 'AI API (Native)' };
     });
   }
 
-  /* Free no-key fallback via MyMemory Translation API (CORS-enabled) */
-  function translateChunkFree(text, targetCode) {
+  /* Primary free no-key translator: Google Translate gtx (much smoother Telugu & Indic phrasing!) */
+  function translateChunkGoogleFree(text, targetCode) {
     var clean = String(text || '').trim();
     if (!clean) return Promise.resolve('');
-    // MyMemory caps requests ~480 chars nicely
-    var snippet = clean.slice(0, 480);
-    var url = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(snippet) + '&langpair=en|' + encodeURIComponent(targetCode);
+    var url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=' +
+      encodeURIComponent(targetCode) + '&dt=t&q=' + encodeURIComponent(clean);
+    return fetch(url)
+      .then(function (r) { if (!r.ok) throw new Error('gtx HTTP ' + r.status); return r.json(); })
+      .then(function (data) {
+        if (!Array.isArray(data) || !Array.isArray(data[0])) throw new Error('bad gtx response');
+        return data[0].map(function (seg) { return seg && seg[0] ? seg[0] : ''; }).join('').trim();
+      });
+  }
+
+  /* Backup free no-key translator: MyMemory */
+  function translateChunkMyMemory(text, targetCode) {
+    var clean = String(text || '').trim();
+    if (!clean) return Promise.resolve('');
+    var url = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(clean.slice(0, 480)) + '&langpair=en|' + encodeURIComponent(targetCode);
     return fetch(url)
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(function (d) {
@@ -163,6 +300,11 @@
         return clean;
       })
       .catch(function () { return clean; });
+  }
+
+  function translateChunkBestFree(text, targetCode) {
+    return translateChunkGoogleFree(text, targetCode)
+      .catch(function () { return translateChunkMyMemory(text, targetCode); });
   }
 
   function translateViaFreeApi(sermon, langInfo, onProgress) {
@@ -196,27 +338,27 @@
       queue(function () { return b.label; }, function (v) { b.label = v; });
       queue(function () { return b.text; }, function (v) { b.text = v; });
     });
+    payload.questions.forEach(function (q, qi) {
+      queue(function () { return q; }, function (v) { payload.questions[qi] = v; });
+    });
     queue(function () { return payload.prayer; }, function (v) { payload.prayer = v; });
 
     var done = 0;
     var total = tasks.length || 1;
-    // Run in small parallel batches (4 at a time) for speed without flooding API
     function runBatch(idx) {
       if (idx >= tasks.length) return Promise.resolve();
-      var slice = tasks.slice(idx, idx + 4);
+      var slice = tasks.slice(idx, idx + 5);
       return Promise.all(slice.map(function (t) {
-        return translateChunkFree(t.text, langInfo.code).then(function (res) {
+        return translateChunkBestFree(t.text, langInfo.code).then(function (res) {
           t.set(res);
           done++;
           if (onProgress) onProgress(done, total);
         });
-      })).then(function () {
-        return runBatch(idx + 4);
-      });
+      })).then(function () { return runBatch(idx + 5); });
     }
 
     return runBatch(0).then(function () {
-      return { sermon: applyTranslatedPayload(sermon, payload, langInfo), engine: 'Free Online Translator' };
+      return { sermon: applyTranslatedPayload(sermon, payload, langInfo), engine: 'Free Native Polish (Tip: add free Gemini key for richest Telugu sermon prose!)' };
     });
   }
 
@@ -227,11 +369,11 @@
       restored.lang = 'en';
       restored.langName = 'English';
       restored.isRtl = false;
+      restored.uiLabels = UI_LABELS.en;
       return Promise.resolve({ sermon: restored, engine: 'Original' });
     }
     if (apiSettings && apiSettings.aiKey) {
       return translateViaAI(baseSermon, langInfo, apiSettings).catch(function () {
-        // Fallback seamlessly if Gemini key hits quota or error
         return translateViaFreeApi(baseSermon, langInfo, onProgress);
       });
     }
@@ -240,7 +382,10 @@
 
   global.SERMON_TRANSLATOR = {
     LANGUAGES: LANGUAGES,
+    UI_LABELS: UI_LABELS,
     getLangInfo: getLangInfo,
+    getUiLabels: getUiLabels,
+    polishNativeChurchTerms: polishNativeChurchTerms,
     translateSermon: translateSermon
   };
 })(typeof window !== 'undefined' ? window : globalThis);
