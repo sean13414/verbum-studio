@@ -14,6 +14,9 @@
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="icon-180.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;700&family=Noto+Sans+Devanagari:wght@400;700&family=Noto+Sans+Gujarati:wght@400;700&family=Noto+Sans+Gurmukhi:wght@400;700&family=Noto+Sans+Kannada:wght@400;700&family=Noto+Sans+Malayalam:wght@400;700&family=Noto+Sans+Oriya:wght@400;700&family=Noto+Sans+Tamil:wght@400;700&family=Noto+Sans+Telugu:wght@400;700&family=Noto+Nastaliq+Urdu:wght@400;700&display=swap" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -133,6 +136,9 @@
               <button id="loadFullChapterBtn" class="btn-secondary-sm" type="button" title="Fetch all verses of this chapter online (KJV)">
                 Full Chapter
               </button>
+              <button id="selectVersesModeBtn" class="btn-secondary-sm" type="button" title="Select multiple verses for a sermon">
+                Select Verses
+              </button>
               <button id="draftFromChapterBtn" class="btn-secondary-sm" type="button" title="Draft a sermon from this passage">
                 Draft Sermon
               </button>
@@ -156,9 +162,23 @@
               <button class="swatch clear" data-hl="none" type="button" title="Clear highlight">&times;</button>
             </div>
             <button id="verseBookmarkBtn" class="btn-chip" type="button">Bookmark</button>
+            <button id="verseAddToSelBtn" class="btn-chip" type="button">+ Select</button>
             <button id="verseXrefBtn" class="btn-chip" type="button">Cross-Refs</button>
             <button id="verseNoteBtn" class="btn-chip" type="button">Add Note</button>
             <button id="verseDraftBtn" class="btn-chip accent" type="button">Draft Sermon</button>
+          </div>
+
+          <!-- Multi-Verse Sermon Selection Floating Bar -->
+          <div id="multiSelectBar" class="multi-select-bar hidden">
+            <div class="msel-info">
+              <strong id="multiSelectCount">0 verses selected</strong>
+              <span id="multiSelectSummary" class="muted-sm"></span>
+            </div>
+            <div class="msel-actions">
+              <button id="selAllChapterBtn" class="btn-chip" type="button">All</button>
+              <button id="selClearBtn" class="btn-chip" type="button">Clear</button>
+              <button id="selDraftSermonBtn" class="btn-chip accent" type="button">Draft Sermon</button>
+            </div>
           </div>
         </section>
 
@@ -236,8 +256,16 @@
             <span id="engineModeBadge" class="pill-subtle">Offline Engine</span>
           </div>
 
-          <label class="field-label" for="sermonQueryInput">Word, Phrase, or Topic</label>
-          <textarea id="sermonQueryInput" rows="2" placeholder="e.g. grace, fear not, forgiveness, faith in trials, Psalm 23, the good shepherd..."></textarea>
+          <label class="field-label" for="sermonQueryInput">Word, Phrase, Topic, or Passage</label>
+          <textarea id="sermonQueryInput" rows="2" placeholder="e.g. Philippians 2:5-11, Romans 6:5-6, grace, forgiveness..."></textarea>
+
+          <div id="sermonSelectedVersesBox" class="sermon-sel-banner hidden">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+              <strong id="sermonSelLabel">Using selected verses</strong>
+              <button id="sermonClearSelBtn" type="button" class="btn-chip">Clear</button>
+            </div>
+            <div id="sermonSelPreview" class="muted-sm" style="margin-top:3px;"></div>
+          </div>
 
           <div class="quick-topics" id="quickTopicChips">
             <button type="button" data-topic="grace">Grace</button>
@@ -324,11 +352,11 @@
               </svg>
               Draft Sermon
             </button>
-            <button id="generateWithAIBtn" class="btn-secondary full-width hidden" type="button">
-              Enhance with Configured AI
+            <button id="generateWithAIBtn" class="btn-gemini full-width" type="button">
+              &#10024; Draft with Gemini AI
             </button>
           </div>
-          <p class="helper-note">Works 100% offline using curated Scripture, Strong’s concordance &amp; commentaries. All manuscript fields on the right are editable before downloading PDF.</p>
+          <p class="helper-note" id="aiHelperStatus">Offline outline engine works instantly with zero setup. Tap <strong>Draft with Gemini AI</strong> to connect a free Google Gemini API key for custom AI-written prose.</p>
         </aside>
 
         <!-- RIGHT: LIVE MANUSCRIPT PREVIEW & PDF STUDIO -->
@@ -346,8 +374,25 @@
               <button id="printSermonBtn" class="btn-secondary" type="button">Print View</button>
             </div>
             <div class="ms-toolbar-right">
-              <button id="saveSermonBtn" class="btn-ghost" type="button">Save to Library</button>
-              <button id="exportMdBtn" class="btn-ghost" type="button">Markdown</button>
+              <div class="ms-translate-group" title="Translate final sermon into an Indian language">
+                <select id="sermonLangSelect" aria-label="Translate sermon language">
+                  <option value="en">English (Original)</option>
+                  <option value="hi">&#2361;&#2367;&#2344;&#2381;&#2342;&#2368; (Hindi)</option>
+                  <option value="te">&#3108;&#3142;&#3122;&#3137;&#3095;&#3137; (Telugu)</option>
+                  <option value="ta">&#2980;&#2990;&#3007;&#2996;&#3021; (Tamil)</option>
+                  <option value="kn">&#3221;&#3240;&#3277;&#3240;&#3233; (Kannada)</option>
+                  <option value="ml">&#3374;&#3378;&#3375;&#3390;&#3379;&#3330; (Malayalam)</option>
+                  <option value="bn">&#2476;&#2494;&#2434;&#2482;&#2494; (Bengali)</option>
+                  <option value="mr">&#2350;&#2352;&#2366;&#2336;&#2368; (Marathi)</option>
+                  <option value="gu">&#2711;&#2753;&#2716;&#2736;&#2750;&#2724;&#2752; (Gujarati)</option>
+                  <option value="pa">&#2602;&#2672;&#2588;&#2622;&#2604;&#2624; (Punjabi)</option>
+                  <option value="or">&#2835;&#2849;&#2879;&#2822; (Odia)</option>
+                  <option value="ur">&#1575;&#1585;&#1583;&#1608; (Urdu)</option>
+                </select>
+                <button id="translateSermonBtn" class="btn-secondary-sm" type="button">Translate</button>
+              </div>
+              <button id="saveSermonBtn" class="btn-ghost" type="button">Save</button>
+              <button id="exportMdBtn" class="btn-ghost" type="button">MD</button>
               <button id="copySermonBtn" class="btn-ghost" type="button">Copy</button>
             </div>
           </div>
@@ -406,6 +451,30 @@
         <div>
           <h1>Sources, Licensing &amp; Licensed Text Import</h1>
           <p class="muted">Transparent breakdown of bundled public-domain resources vs. copyrighted works, plus local import tools for your own licensed editions.</p>
+        </div>
+      </div>
+
+      <div class="card gemini-spotlight-card" id="geminiSettingsCard">
+        <div class="panel-header" style="margin-bottom:4px;">
+          <h3 style="margin:0;font-family:var(--font-serif);font-size:1.18rem;">&#10024; Google Gemini AI Sermon Writer (Optional)</h3>
+          <span id="geminiKeyStatusBadge" class="pill-subtle">Not Configured</span>
+        </div>
+        <p class="muted-sm" style="margin-bottom:10px;">For original, pastor-quality sermons on <strong>any selected verses or topic</strong> matching your 30-Minute Sermon Outline format, paste a free personal API key from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:var(--accent);font-weight:700;">Google AI Studio &nearr;</a>. Stored strictly in your browser.</p>
+        <div class="form-grid-2">
+          <div>
+            <label class="field-label" for="aiKeyInput">Google Gemini API Key (or OpenAI Key)</label>
+            <input id="aiKeyInput" type="password" placeholder="AIza... (paste key here)" />
+          </div>
+          <div>
+            <label class="field-label" for="aiModelInput">Model</label>
+            <input id="aiModelInput" type="text" placeholder="gemini-2.0-flash" />
+          </div>
+        </div>
+        <label class="field-label" for="aiEndpointInput">Custom Endpoint URL (leave blank for Google Gemini)</label>
+        <input id="aiEndpointInput" type="text" placeholder="Leave blank for Gemini, or https://api.openai.com/v1/chat/completions" />
+        <div class="import-actions">
+          <button id="saveApiSettingsBtn" class="btn-primary" type="button">Save Gemini / AI Key</button>
+          <button id="clearApiSettingsBtn" class="btn-ghost" type="button">Clear Key</button>
         </div>
       </div>
 
@@ -536,27 +605,17 @@
         </div>
 
         <div class="card">
-          <h3>Optional Online APIs (Bring Your Own Key)</h3>
-          <p class="muted-sm">Leave blank to use Verbum Studio 100% offline. Keys stay strictly inside your browser.</p>
+          <h3>Optional Bible API (Licensed NIV Access)</h3>
+          <p class="muted-sm">Leave blank to use Verbum Studio 100% offline or with your locally imported NIV PDF/JSON. Keys stay strictly inside your browser.</p>
 
-          <h4 class="mini-head">Optional API.Bible (Licensed NIV Access)</h4>
+          <h4 class="mini-head">API.Bible (script.api.bible)</h4>
           <label class="field-label" for="apiBibleKeyInput">API.Bible Key</label>
           <input id="apiBibleKeyInput" type="password" placeholder="Optional API key from script.api.bible" />
           <label class="field-label" for="apiBibleIdInput">Bible ID (e.g. NIV ID from your account)</label>
           <input id="apiBibleIdInput" type="text" placeholder="Optional Bible ID" />
 
-          <h4 class="mini-head" style="margin-top:16px;">Optional AI Sermon Enhancement (Gemini or OpenAI)</h4>
-          <p class="muted-sm" style="margin-bottom:6px;">Paste a <strong>Google Gemini API key</strong> (leave Endpoint blank) or any OpenAI-compatible URL for bespoke AI-written sermon manuscripts.</p>
-          <label class="field-label" for="aiEndpointInput">Endpoint URL (optional for Gemini)</label>
-          <input id="aiEndpointInput" type="text" placeholder="Leave blank for Gemini, or https://api.openai.com/v1/chat/completions" />
-          <label class="field-label" for="aiModelInput">Model Name</label>
-          <input id="aiModelInput" type="text" placeholder="gemini-2.0-flash or gpt-4o-mini" />
-          <label class="field-label" for="aiKeyInput">API Key</label>
-          <input id="aiKeyInput" type="password" placeholder="Optional key (stored locally only)" />
-
           <div class="import-actions">
-            <button id="saveApiSettingsBtn" class="btn-primary" type="button">Save Settings</button>
-            <button id="clearApiSettingsBtn" class="btn-ghost" type="button">Clear Keys</button>
+            <button id="saveBibleApiBtn" class="btn-secondary" type="button">Save Bible API</button>
           </div>
         </div>
       </div>
@@ -624,6 +683,7 @@
   <script src="pdf-bible-importer.js"></script>
   <script src="pdf-generator.js"></script>
   <script src="sermon-engine.js"></script>
+  <script src="translator.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

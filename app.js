@@ -29,7 +29,10 @@
 
   var state = loadState();
   var currentSermon = null;
+  var originalEnglishSermon = null;
   var editingNoteRef = null;
+  var selectMode = false;
+  var sermonSelectedVerses = []; // [{ refKey, refLabel, bookId, book, chapter, chapterKey, verse, text }]
 
   function loadState() {
     try {
@@ -330,8 +333,9 @@
         var rKey = chKey + ':' + v;
         var cls = verseRowClass(rKey, v);
         var flags = verseFlagsHtml(rKey);
+        var chk = selectMode ? '<span class="select-check" aria-hidden="true">&#10003;</span>' : '';
         html += '<div class="verse-row' + cls + '" data-v="' + v + '"><div class="parallel-grid">' +
-          '<div><span class="verse-num">' + v + '</span>' + escapeHtml(kjvVerses[v] || '—') + flags + '</div>' +
+          '<div>' + chk + '<span class="verse-num">' + v + '</span>' + escapeHtml(kjvVerses[v] || '—') + flags + '</div>' +
           '<div style="color:var(--text-secondary)"><span class="verse-num">' + v + '</span>' + escapeHtml((nivVerses && nivVerses[v]) || 'Import licensed NIV text in Sources & Import') + '</div>' +
           '</div></div>';
       });
@@ -342,7 +346,8 @@
         var rKey = chKey + ':' + v;
         var cls = verseRowClass(rKey, v);
         var flags = verseFlagsHtml(rKey);
-        html += '<div class="verse-row' + cls + '" data-v="' + v + '"><span class="verse-num">' + v + '</span>' + escapeHtml(activeMap[v]) + flags + '</div>';
+        var chk = selectMode ? '<span class="select-check" aria-hidden="true">&#10003;</span>' : '';
+        html += '<div class="verse-row' + cls + '" data-v="' + v + '">' + chk + '<span class="verse-num">' + v + '</span>' + escapeHtml(activeMap[v]) + flags + '</div>';
       });
     }
     if (chData && chData.note) {
@@ -362,18 +367,90 @@
           if (window.innerWidth <= 1024) openMobileDrawer('commentary');
           return;
         }
-        state.selectedVerse = Number(row.dataset.v);
+        var vNum = Number(row.dataset.v);
+        if (selectMode) {
+          toggleVerseInSermonSelection(meta, state.currentChapter, vNum);
+          renderReader();
+          return;
+        }
+        state.selectedVerse = vNum;
         renderReader();
         renderVerseActionBar();
         if (state.activeCommentary === 'xref') renderCommentary();
       });
     });
     renderVerseActionBar();
+    renderMultiSelectBar();
+  }
+
+  function isVerseInSelection(refKey) {
+    return sermonSelectedVerses.some(function (sv) { return sv.refKey === refKey; });
+  }
+
+  function toggleVerseInSermonSelection(meta, chNum, vNum) {
+    var chKey = meta.id + ':' + chNum;
+    var refKey = chKey + ':' + vNum;
+    var idx = sermonSelectedVerses.findIndex(function (sv) { return sv.refKey === refKey; });
+    if (idx >= 0) {
+      sermonSelectedVerses.splice(idx, 1);
+    } else {
+      var preferNiv = state.translation === 'NIV' || state.translation === 'PARALLEL';
+      var text = window.SERMON_ENGINE.getVerseText(refKey, state.userImports, preferNiv);
+      if (!text) {
+        var ch = getChapterData(chKey);
+        text = (ch && ch.verses && ch.verses[vNum]) || '';
+      }
+      sermonSelectedVerses.push({
+        refKey: refKey,
+        refLabel: meta.name + ' ' + chNum + ':' + vNum,
+        bookId: meta.id,
+        book: meta.name,
+        chapter: chNum,
+        chapterKey: chKey,
+        verse: vNum,
+        text: text
+      });
+    }
+    updateSermonSelectedBanner();
+  }
+
+  function renderMultiSelectBar() {
+    var bar = $('multiSelectBar');
+    var toggleBtn = $('selectVersesModeBtn');
+    if (toggleBtn) {
+      toggleBtn.classList.toggle('active-toggle', selectMode);
+      toggleBtn.textContent = selectMode ? 'Done Selecting' : 'Select Verses';
+    }
+    if (!bar) return;
+    if (sermonSelectedVerses.length > 0) {
+      bar.classList.remove('hidden');
+      $('multiSelectCount').textContent = sermonSelectedVerses.length + (sermonSelectedVerses.length === 1 ? ' verse selected' : ' verses selected');
+      var preview = sermonSelectedVerses.slice(0, 4).map(function (s) { return s.refLabel; }).join(', ') +
+        (sermonSelectedVerses.length > 4 ? ' +' + (sermonSelectedVerses.length - 4) + ' more' : '');
+      $('multiSelectSummary').textContent = preview;
+      if ($('verseActionBar') && selectMode) $('verseActionBar').classList.add('hidden');
+    } else {
+      bar.classList.add('hidden');
+    }
+  }
+
+  function updateSermonSelectedBanner() {
+    var box = $('sermonSelectedVersesBox');
+    if (!box) return;
+    if (sermonSelectedVerses.length > 0) {
+      box.classList.remove('hidden');
+      $('sermonSelLabel').textContent = sermonSelectedVerses.length + ' selected verse(s) attached';
+      $('sermonSelPreview').textContent = sermonSelectedVerses.slice(0, 5).map(function (s) { return s.refLabel; }).join('; ') +
+        (sermonSelectedVerses.length > 5 ? '…' : '');
+    } else {
+      box.classList.add('hidden');
+    }
   }
 
   function verseRowClass(refKey, vNum) {
     var cls = '';
-    if (state.selectedVerse && Number(vNum) === state.selectedVerse) cls += ' selected';
+    if (state.selectedVerse && Number(vNum) === state.selectedVerse && !selectMode) cls += ' selected';
+    if (isVerseInSelection(refKey)) cls += ' in-sermon-select';
     if (state.highlights[refKey]) cls += ' hl-' + state.highlights[refKey];
     return cls;
   }
@@ -390,12 +467,14 @@
 
   function renderVerseActionBar() {
     var bar = $('verseActionBar');
-    if (!state.selectedVerse) { bar.classList.add('hidden'); return; }
+    if (selectMode || !state.selectedVerse) { bar.classList.add('hidden'); return; }
     var refKey = state.currentBookId + ':' + state.currentChapter + ':' + state.selectedVerse;
     var label = window.SERMON_ENGINE.formatRefLabel(refKey);
     $('verseActionRef').textContent = label;
     var isBm = state.bookmarks.some(function (b) { return b.refKey === refKey; });
     $('verseBookmarkBtn').textContent = isBm ? 'Bookmarked ★' : 'Bookmark';
+    var addBtn = $('verseAddToSelBtn');
+    if (addBtn) addBtn.textContent = isVerseInSelection(refKey) ? '✓ Selected' : '+ Select';
     bar.classList.remove('hidden');
   }
 
@@ -852,9 +931,12 @@
       includeQuestions: $('optQuestions').checked,
       includePrayer: $('optPrayer').checked,
       userImports: state.userImports,
-      preferNiv: (state.translation === 'NIV' || state.translation === 'PARALLEL')
+      preferNiv: (state.translation === 'NIV' || state.translation === 'PARALLEL'),
+      selectedVerses: sermonSelectedVerses.length ? sermonSelectedVerses.slice() : null
     });
     currentSermon = sermon;
+    originalEnglishSermon = JSON.parse(JSON.stringify(sermon));
+    if ($('sermonLangSelect')) $('sermonLangSelect').value = 'en';
     renderSermonManuscript(sermon);
     toast('Sermon drafted! Edit inline or click Download PDF.');
     if (window.innerWidth <= 1024 && $('sermonManuscript')) {
@@ -867,16 +949,32 @@
   function handleEnhanceWithAI() {
     var cfg = state.apiSettings;
     if (!cfg.aiKey) {
-      toast('Configure your Gemini or OpenAI API key in Sources & Import first.');
+      // Jump straight to the Gemini AI Spotlight card so user can paste key effortlessly
+      switchTab('sources');
+      setTimeout(function () {
+        var card = $('geminiSettingsCard');
+        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        var inp = $('aiKeyInput');
+        if (inp) inp.focus();
+      }, 120);
+      toast('Paste your free Google Gemini API key here to enable AI drafting.');
       return;
     }
     var topic = $('sermonQueryInput').value.trim() || 'Grace';
-    var verseCtx = (currentSermon && currentSermon.scriptureText) ? (' Primary text (' + currentSermon.primaryRefLabel + '): "' + currentSermon.scriptureText.slice(0, 700) + '"') : '';
-    var prompt = 'Draft a rich, biblically faithful, pastoral ' + $('sermonStyleSelect').value +
-      ' sermon manuscript on "' + topic + '" for ' + $('sermonAudienceSelect').value +
+    var verseCtx = '';
+    if (sermonSelectedVerses.length) {
+      verseCtx = ' Selected Scripture verses:\n' + sermonSelectedVerses.map(function (sv) { return sv.refLabel + ': "' + sv.text + '"'; }).join('\n');
+    } else if (currentSermon && currentSermon.scriptureText) {
+      verseCtx = ' Primary text (' + currentSermon.primaryRefLabel + '): "' + currentSermon.scriptureText.slice(0, 900) + '"';
+    }
+    var totalMin = $('sermonLengthSelect').value === 'devotional' ? 10 : ($('sermonLengthSelect').value === 'deep' ? 45 : 30);
+    var prompt = 'Draft a rich, seminary-grade, biblically faithful ' + totalMin + '-minute ' + $('sermonStyleSelect').value +
+      ' sermon outline on "' + topic + '" for ' + $('sermonAudienceSelect').value +
       ' in a ' + $('sermonToneSelect').value + ' tone.' + verseCtx +
-      ' Every point must provide original, deep exegetical exposition grounded in the actual verses—never generic repeated sentences. ' +
-      'Return valid JSON ONLY with keys: title, subtitle, bigIdea, introduction, points (array of {title, refLabel, exposition, application}), illustration, conclusion, questions (array of strings), prayer.';
+      '\nFollow this exact pulpit outline format with NO generic filler. Return valid JSON ONLY with keys: ' +
+      'title, primaryRefLabel, supportRefs (array of 3-4 refs), bigIdea, introTitle, introBullets (array of {label, text}), ' +
+      'points (array of 3 {title, refLabel, verseText, supportRefLabel, supportVerseText, minutes, bullets: [{label, text}]}), ' +
+      'conclusionTitle, conclusionRefLabel, conclusionVerseText, conclusionBullets (array of {label, text}), questions (array of strings), prayer.';
 
     var endpoint = (cfg.aiEndpoint || '').trim();
     var isGemini = !endpoint || /generativelanguage\.googleapis\.com/i.test(endpoint) || /^gemini/i.test(cfg.aiModel || '');
@@ -923,16 +1021,22 @@
         if (!currentSermon) handleGenerateSermon();
         Object.assign(currentSermon, {
           title: ai.title || currentSermon.title,
-          subtitle: ai.subtitle || currentSermon.subtitle,
+          primaryRefLabel: ai.primaryRefLabel || currentSermon.primaryRefLabel,
+          supportRefs: Array.isArray(ai.supportRefs) && ai.supportRefs.length ? ai.supportRefs : currentSermon.supportRefs,
           bigIdea: ai.bigIdea || currentSermon.bigIdea,
-          introduction: ai.introduction || currentSermon.introduction,
+          introTitle: ai.introTitle || currentSermon.introTitle,
+          introBullets: Array.isArray(ai.introBullets) && ai.introBullets.length ? ai.introBullets : currentSermon.introBullets,
           points: Array.isArray(ai.points) && ai.points.length ? ai.points : currentSermon.points,
-          illustration: ai.illustration || currentSermon.illustration,
-          conclusion: ai.conclusion || currentSermon.conclusion,
+          conclusionTitle: ai.conclusionTitle || currentSermon.conclusionTitle,
+          conclusionRefLabel: ai.conclusionRefLabel || currentSermon.conclusionRefLabel,
+          conclusionVerseText: ai.conclusionVerseText || currentSermon.conclusionVerseText,
+          conclusionBullets: Array.isArray(ai.conclusionBullets) && ai.conclusionBullets.length ? ai.conclusionBullets : currentSermon.conclusionBullets,
           questions: Array.isArray(ai.questions) ? ai.questions : currentSermon.questions,
           prayer: ai.prayer || currentSermon.prayer
         });
         renderSermonManuscript(currentSermon);
+        originalEnglishSermon = JSON.parse(JSON.stringify(currentSermon));
+        if ($('sermonLangSelect')) $('sermonLangSelect').value = 'en';
         toast('AI sermon draft ready! Review & download PDF.');
       })
       .catch(function (err) {
@@ -942,11 +1046,13 @@
 
   function renderSermonManuscript(s) {
     var el = $('sermonManuscript');
+    el.setAttribute('dir', s.isRtl ? 'rtl' : 'ltr');
     var transTag = String(s.translation || 'KJV').indexOf('NIV') !== -1 ? 'NIV' : 'KJV';
     var pacing = s.pacing || { totalMinutes: 30, introMin: 4, pointMin: 7, conclusionMin: 5, tableRows: [] };
+    var langBadge = (s.lang && s.lang !== 'en') ? '<span class="ms-lang-pill">' + escapeHtml(s.langNative || s.langName || s.lang) + '</span>' : '';
 
     var html = '<div class="ms-banner model-banner">' +
-      '<div class="ms-kicker">' + escapeHtml(pacing.totalMinutes + '-MINUTE ' + String(s.style || 'SERMON').toUpperCase() + ' OUTLINE') + '</div>' +
+      '<div class="ms-kicker">' + escapeHtml(pacing.totalMinutes + '-MINUTE ' + String(s.style || 'SERMON').toUpperCase() + ' OUTLINE') + langBadge + '</div>' +
       '<h1 class="ms-title editable" contenteditable="true" data-bind="title">' + escapeHtml(s.title) + '</h1>' +
       '<p class="ms-inline-meta"><strong>Primary Text:</strong> ' + escapeHtml(s.primaryRefLabel + ' (' + transTag + ')') +
       (s.supportRefs && s.supportRefs.length ? ' <span class="ms-sep">|</span> <strong>Supporting:</strong> ' + escapeHtml(s.supportRefs.slice(0, 4).join('; ')) : '') +
@@ -1243,8 +1349,21 @@
     $('aiKeyInput').value = state.apiSettings.aiKey || '';
 
     var aiReady = !!state.apiSettings.aiKey;
-    $('generateWithAIBtn').classList.toggle('hidden', !aiReady);
-    $('engineModeBadge').textContent = aiReady ? 'Offline + AI Ready' : 'Offline Engine';
+    var gBadge = $('geminiKeyStatusBadge');
+    if (gBadge) {
+      gBadge.textContent = aiReady ? 'Key Saved ✓' : 'Not Configured';
+      gBadge.className = aiReady ? 'badge-pd' : 'pill-subtle';
+    }
+    var aiBtn = $('generateWithAIBtn');
+    if (aiBtn) {
+      aiBtn.classList.remove('hidden');
+      aiBtn.innerHTML = aiReady ? '&#10024; Draft with Gemini AI' : '&#10024; Set Up Free Gemini AI';
+    }
+    var aiNote = $('aiHelperStatus');
+    if (aiNote && aiReady) {
+      aiNote.innerHTML = '<strong>Gemini AI ready!</strong> Tap <em>Draft with Gemini AI</em> for a custom AI-written outline on your selected verses or topic.';
+    }
+    $('engineModeBadge').textContent = aiReady ? 'Offline + Gemini AI' : 'Offline Engine';
   }
 
   function applyImportedJson(raw) {
@@ -1422,6 +1541,75 @@
       saveState();
       renderReader();
     });
+    var selModeBtn = $('selectVersesModeBtn');
+    if (selModeBtn) {
+      selModeBtn.addEventListener('click', function () {
+        selectMode = !selectMode;
+        if (selectMode) state.selectedVerse = null;
+        renderReader();
+        if (selectMode) toast('Tap verses to select them (across chapters too!), then tap Draft Sermon.');
+      });
+    }
+    var verseAddBtn = $('verseAddToSelBtn');
+    if (verseAddBtn) {
+      verseAddBtn.addEventListener('click', function () {
+        if (!state.selectedVerse) return;
+        var meta = getBookMeta(state.currentBookId);
+        toggleVerseInSermonSelection(meta, state.currentChapter, state.selectedVerse);
+        renderReader();
+      });
+    }
+    var selAllBtn = $('selAllChapterBtn');
+    if (selAllBtn) {
+      selAllBtn.addEventListener('click', function () {
+        var meta = getBookMeta(state.currentBookId);
+        var chKey = meta.id + ':' + state.currentChapter;
+        var chData = getChapterData(chKey);
+        var nivV = getImportedNivVerses(chKey);
+        var vMap = (state.translation === 'NIV' && nivV) ? nivV : ((chData && chData.verses) || {});
+        Object.keys(vMap).sort(function (a, b) { return Number(a) - Number(b); }).forEach(function (v) {
+          var rk = chKey + ':' + v;
+          if (!isVerseInSelection(rk)) toggleVerseInSermonSelection(meta, state.currentChapter, Number(v));
+        });
+        renderReader();
+      });
+    }
+    var selClearBtn = $('selClearBtn');
+    if (selClearBtn) {
+      selClearBtn.addEventListener('click', function () {
+        sermonSelectedVerses = [];
+        updateSermonSelectedBanner();
+        renderReader();
+      });
+    }
+    var selDraftBtn = $('selDraftSermonBtn');
+    if (selDraftBtn) {
+      selDraftBtn.addEventListener('click', function () {
+        if (!sermonSelectedVerses.length) return;
+        selectMode = false;
+        $('sermonQueryInput').value = sermonSelectedVerses.map(function (s) { return s.refLabel; }).slice(0, 3).join('; ');
+        updateSermonSelectedBanner();
+        switchTab('sermon');
+        handleGenerateSermon();
+      });
+    }
+    var clearSelInSermon = $('sermonClearSelBtn');
+    if (clearSelInSermon) {
+      clearSelInSermon.addEventListener('click', function () {
+        sermonSelectedVerses = [];
+        updateSermonSelectedBanner();
+        renderReader();
+      });
+    }
+    var saveBibleApiBtn = $('saveBibleApiBtn');
+    if (saveBibleApiBtn) {
+      saveBibleApiBtn.addEventListener('click', function () {
+        state.apiSettings.apiBibleKey = $('apiBibleKeyInput').value.trim();
+        state.apiSettings.apiBibleId = $('apiBibleIdInput').value.trim();
+        saveState();
+        toast('Bible API settings saved locally.');
+      });
+    }
     var dlFullKjvBtn = $('downloadFullKjvBtn');
     if (dlFullKjvBtn) {
       dlFullKjvBtn.addEventListener('click', downloadFullKjvOffline);
@@ -1563,8 +1751,47 @@
     });
     $('generateWithAIBtn').addEventListener('click', handleEnhanceWithAI);
 
+    var translateBtn = $('translateSermonBtn');
+    if (translateBtn) {
+      translateBtn.addEventListener('click', function () {
+        if (!currentSermon || !window.SERMON_TRANSLATOR) return;
+        var targetCode = ($('sermonLangSelect') && $('sermonLangSelect').value) || 'en';
+        var base = originalEnglishSermon || currentSermon;
+        var langInfo = window.SERMON_TRANSLATOR.getLangInfo(targetCode);
+        if (targetCode === 'en') {
+          currentSermon = JSON.parse(JSON.stringify(base));
+          currentSermon.lang = 'en';
+          currentSermon.isRtl = false;
+          renderSermonManuscript(currentSermon);
+          toast('Restored original English sermon.');
+          return;
+        }
+        translateBtn.disabled = true;
+        translateBtn.textContent = 'Translating...';
+        toast('Translating sermon into ' + langInfo.name + '...');
+        window.SERMON_TRANSLATOR.translateSermon(base, targetCode, state.apiSettings, function (done, total) {
+          translateBtn.textContent = Math.round((done / total) * 100) + '%';
+        }).then(function (res) {
+          currentSermon = res.sermon;
+          renderSermonManuscript(currentSermon);
+          translateBtn.disabled = false;
+          translateBtn.textContent = 'Translate';
+          toast('Translated to ' + langInfo.name + ' via ' + res.engine + '!');
+        }).catch(function (err) {
+          translateBtn.disabled = false;
+          translateBtn.textContent = 'Translate';
+          toast('Translation failed: ' + err.message);
+        });
+      });
+    }
+
     $('downloadPdfBtn').addEventListener('click', function () {
       if (!currentSermon) handleGenerateSermon();
+      if (currentSermon.lang && currentSermon.lang !== 'en') {
+        toast('Using Print-to-PDF so ' + (currentSermon.langName || 'Indian script') + ' renders crisply — select "Save as PDF".');
+        setTimeout(function () { window.print(); }, 250);
+        return;
+      }
       var bytes = window.PDF_GEN.downloadPDF(currentSermon);
       toast('PDF downloaded (' + Math.round(bytes / 1024) + ' KB)!');
     });
@@ -1717,6 +1944,7 @@
     userImports: state.userImports,
     preferNiv: (state.translation === 'NIV' || state.translation === 'PARALLEL')
   });
+  originalEnglishSermon = JSON.parse(JSON.stringify(currentSermon));
   renderSermonManuscript(currentSermon);
 
   // Handle PWA Home Screen shortcut hash (#sermon, #concordance, #library, #sources)

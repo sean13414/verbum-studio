@@ -824,6 +824,127 @@
     return enrichWithModelFormat(s, options.length || 'standard', options.userImports || {}, !!options.preferNiv);
   }
 
+  /* Compact verse reference formatter: [{book:'Romans',chapter:6,verse:5},...] -> "Romans 6:5-8; John 1:1-3" */
+  function formatSelectedVersesLabel(selected) {
+    var groups = [];
+    var byChap = {};
+    (selected || []).forEach(function (sv) {
+      var ck = sv.chapterKey || (sv.bookId + ':' + sv.chapter);
+      if (!byChap[ck]) {
+        byChap[ck] = { book: sv.book, chapter: sv.chapter, verses: [] };
+        groups.push(byChap[ck]);
+      }
+      byChap[ck].verses.push(Number(sv.verse));
+    });
+    return groups.map(function (g) {
+      g.verses.sort(function (a, b) { return a - b; });
+      var uniq = g.verses.filter(function (v, idx, arr) { return idx === 0 || v !== arr[idx - 1]; });
+      var ranges = [];
+      var start = uniq[0], prev = uniq[0];
+      for (var i = 1; i < uniq.length; i++) {
+        if (uniq[i] === prev + 1) { prev = uniq[i]; }
+        else { ranges.push(start === prev ? String(start) : start + '-' + prev); start = prev = uniq[i]; }
+      }
+      ranges.push(start === prev ? String(start) : start + '-' + prev);
+      return g.book + ' ' + g.chapter + ':' + ranges.join(',');
+    }).join('; ');
+  }
+
+  /* ==================== MODE 0: EXACT USER-SELECTED VERSES SERMON ==================== */
+  function buildSelectedVersesSermon(selectedVerses, options) {
+    var list = selectedVerses.slice().filter(function (sv) { return sv && sv.text; });
+    if (!list.length) list = selectedVerses.slice();
+    var first = list[0];
+    var meta = getBookMeta(first.bookId) || { id: first.bookId, name: first.book, author: '', date: '', category: '', theme: first.book };
+    var chKey = first.chapterKey || (first.bookId + ':' + first.chapter);
+    var userImports = options.userImports || {};
+    var preferNiv = !!options.preferNiv;
+    var style = options.style || 'Expository';
+    var lengthKey = options.length || 'standard';
+    var audience = options.audience || 'General Congregation';
+
+    var compactLabel = formatSelectedVersesLabel(list);
+    var fullReadingText = list.map(function (sv) {
+      return '[' + sv.verse + '] ' + cleanQuote(sv.text);
+    }).join(' ');
+    var comm = (global.COMMENTARIES || {})[chKey] || {};
+    var lexicon = findMatchingLexicon(fullReadingText, fullReadingText.toLowerCase(), null);
+
+    var targetPts = Math.min(list.length, lengthKey === 'devotional' ? 2 : (lengthKey === 'deep' ? 4 : 3));
+    var chunkSize = Math.max(1, Math.ceil(list.length / targetPts));
+    var movements = [];
+    var usedNotes = {};
+    var usedMotifs = {};
+    var usedRefs = {};
+
+    for (var i = 0; i < targetPts && i * chunkSize < list.length; i++) {
+      var group = list.slice(i * chunkSize, (i + 1) * chunkSize);
+      var gLabel = formatSelectedVersesLabel(group);
+      var gQuote = cleanQuote(group.map(function (sv) { return sv.text; }).join(' '));
+      var gMeta = getBookMeta(group[0].bookId) || meta;
+      var gChKey = group[0].chapterKey || (group[0].bookId + ':' + group[0].chapter);
+      var cNote = commentarySnippetForPoint(gChKey, group[0].verse, usedNotes);
+      var motif = analyzeVerseTheology(gQuote, gLabel, gMeta, usedMotifs, usedRefs);
+      var curatedXrefs = global.getCrossReferences
+        ? global.getCrossReferences(group[0].refKey).slice(0, 2).map(function (x) { return formatRefLabel(x.refKey); })
+        : [];
+      var extraXrefs = curatedXrefs.length ? curatedXrefs : motif.refs;
+
+      movements.push({
+        title: cNote ? ('Unfolding ' + gLabel) : motif.heading,
+        refKey: group[0].refKey,
+        refLabel: gLabel,
+        verseText: gQuote.slice(0, 340),
+        exposition: cNote ? (cNote + (extraXrefs.length ? ' Compare alongside ' + extraXrefs.join(' and ') + '.' : '')) : motif.exposition,
+        application: motif.application
+      });
+    }
+
+    var bigIdea = (comm.matthewHenry && comm.matthewHenry.overview)
+      ? firstSentence(comm.matthewHenry.overview)
+      : (movements[0] ? firstSentence(movements[0].exposition) : ('Standing firmly on ' + compactLabel + ', God calls His people into faithful response.'));
+
+    var expOverview = (comm.expositors && comm.expositors.overview)
+      ? comm.expositors.overview.replace(/^Original\s+[a-z\s]+synthesis:\s*/i, '').trim()
+      : '';
+    var intro = 'This ' + style.toLowerCase() + ' outline is drawn directly from your selected Scripture: ' + compactLabel + ' (' + meta.name + ': “' + meta.theme + '”). ' +
+      (expOverview ? expOverview + ' ' : '') +
+      'For ' + audience.toLowerCase() + ', every movement below walks step by step through the verses you selected.';
+
+    var supportRefs = Object.keys(usedRefs);
+    if (supportRefs.length < 3) supportRefs = gatherCrossRefs(first.refKey, 6);
+
+    return {
+      primaryRefKey: first.refKey,
+      primaryRefLabel: compactLabel,
+      translation: preferNiv && userImports.niv && userImports.niv[chKey] ? 'NIV (Personal Import)' : 'KJV (Public Domain)',
+      scriptureText: fullReadingText,
+      title: 'Message from ' + compactLabel,
+      subtitle: (/^[aeiou]/i.test(style) ? 'An ' : 'A ') + style + ' Outline on Your Selected Verses  •  ' + compactLabel,
+      introTitle: 'Introduction: Opening ' + compactLabel,
+      series: meta.name + ' Selected Study',
+      bigIdea: bigIdea,
+      introduction: intro,
+      lexicon: lexicon,
+      commentaries: collectCommentaries(chKey, userImports),
+      points: movements,
+      illustration: 'Holding ' + compactLabel + ' side by side keeps our teaching tethered tightly to the actual text—so application flows out of what God actually said rather than human opinion.',
+      conclusion: bigIdea + ' Carry ' + compactLabel + ' into your week through worship, prayer, and concrete obedience.',
+      actionSteps: [
+        'Read your selected passage (' + compactLabel + ') slowly once each morning this week.',
+        'Turn the central truth of ' + (movements[0] ? movements[0].refLabel : compactLabel) + ' into a daily prayer.',
+        'Share one encouragement or insight from these verses with someone you love.'
+      ],
+      questions: [
+        'Which phrase in ' + compactLabel + ' stood out most strongly to you?',
+        'How do the verses you selected connect together to reveal God’s character and Christ’s work?',
+        'What concrete change or encouragement does this passage invite right now?'
+      ],
+      prayer: 'Father, thank You for speaking through ' + compactLabel + '. Write these verses deeply on our hearts, give us understanding by Your Spirit, and strengthen us to live faithfully in Jesus’ name. Amen.',
+      supportRefs: supportRefs.slice(0, 6)
+    };
+  }
+
   function generateSermonCore(options) {
     var query = (options.query || '').trim() || 'Grace';
     var style = options.style || 'Expository';
@@ -842,6 +963,43 @@
 
     var lengthMap = { devotional: '5-10 min', standard: '25-30 min', deep: '40-45 min' };
     var today = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+
+    // --- PATH 0: Exact user-selected verses from Bible Reader ---
+    if (Array.isArray(options.selectedVerses) && options.selectedVerses.length > 0) {
+      var svs = buildSelectedVersesSermon(options.selectedVerses, options);
+      return {
+        id: 'sermon-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+        createdAt: new Date().toISOString(),
+        query: svs.primaryRefLabel,
+        title: svs.title,
+        subtitle: svs.subtitle,
+        introTitle: svs.introTitle,
+        style: style,
+        length: lengthKey,
+        lengthLabel: lengthMap[lengthKey] || '25-30 min',
+        audience: audience,
+        tone: tone,
+        preacher: preacher || 'Pastor / Study Leader',
+        series: series || svs.series,
+        date: today,
+        primaryRefKey: svs.primaryRefKey,
+        primaryRefLabel: svs.primaryRefLabel,
+        translation: svs.translation,
+        scriptureText: svs.scriptureText,
+        bigIdea: svs.bigIdea,
+        introduction: svs.introduction,
+        wordStudy: incWordStudy ? svs.lexicon : null,
+        commentaries: incCommentaries ? svs.commentaries : [],
+        points: svs.points,
+        illustration: incIllustrations ? svs.illustration : '',
+        conclusion: svs.conclusion,
+        actionSteps: svs.actionSteps,
+        questions: incQuestions ? svs.questions : [],
+        prayer: incPrayer ? svs.prayer : '',
+        supportRefs: svs.supportRefs,
+        customNotes: ''
+      };
+    }
 
     // --- PATH A: Direct Bible Passage Reference ("Genesis 12", "Psalm 23", "John 3:16") ---
     var parsedRef = parseBibleQuery(query);

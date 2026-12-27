@@ -27,7 +27,7 @@
   --radius: 10px;
   --radius-sm: 7px;
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-serif: Georgia, "Palatino Linotype", "Book Antiqua", Palatino, "Times New Roman", serif;
+  --font-serif: Georgia, "Palatino Linotype", "Book Antiqua", Palatino, "Times New Roman", "Noto Sans Devanagari", "Noto Sans Telugu", "Noto Sans Tamil", "Noto Sans Kannada", "Noto Sans Malayalam", "Noto Sans Bengali", "Noto Sans Gujarati", "Noto Sans Gurmukhi", "Noto Sans Oriya", "Noto Nastaliq Urdu", serif;
   --reader-size: 17px;
 }
 
@@ -584,6 +584,91 @@ input:focus, select:focus, textarea:focus {
 }
 .verse-row:hover { background: var(--surface-alt); }
 .verse-row.selected { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.verse-row.in-sermon-select {
+  background: var(--gold-soft);
+  box-shadow: inset 3.5px 0 0 var(--gold);
+}
+.select-check {
+  display: inline-grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  border: 1.8px solid var(--border-strong);
+  background: var(--surface);
+  color: transparent;
+  font-family: var(--font-sans);
+  font-size: 0.72rem;
+  font-weight: 800;
+  margin-right: 7px;
+  vertical-align: middle;
+  user-select: none;
+}
+.verse-row.in-sermon-select .select-check {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.btn-secondary-sm.active-toggle {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+.multi-select-bar {
+  position: sticky;
+  bottom: 14px;
+  margin-top: 12px;
+  padding: 11px 14px;
+  background: var(--accent);
+  color: #fff;
+  border-radius: 10px;
+  box-shadow: var(--shadow-md);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  z-index: 35;
+}
+.multi-select-bar .muted-sm { color: rgba(255, 255, 255, 0.85); display: block; font-size: 0.74rem; }
+.msel-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.multi-select-bar .btn-chip { background: rgba(255, 255, 255, 0.16); color: #fff; border-color: rgba(255, 255, 255, 0.35); }
+.multi-select-bar .btn-chip.accent { background: #fff; color: var(--accent); border-color: #fff; font-weight: 700; }
+.sermon-sel-banner {
+  margin: 8px 0;
+  padding: 9px 11px;
+  background: var(--gold-soft);
+  border: 1px solid var(--border-strong);
+  border-left: 3.5px solid var(--gold);
+  border-radius: 7px;
+  font-size: 0.8rem;
+}
+.btn-gemini {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1.5px solid var(--gold);
+  background: var(--gold-soft);
+  color: var(--accent);
+  border-radius: var(--radius-sm);
+  padding: 9px 14px;
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.btn-gemini:hover { background: var(--gold); color: #fff; }
+.gemini-spotlight-card {
+  padding: 16px 18px;
+  margin-bottom: 16px;
+  border: 1.5px solid var(--gold);
+  border-left: 5px solid var(--accent);
+  background: var(--surface);
+}
+@media (max-width: 1024px) {
+  .multi-select-bar { bottom: calc(70px + env(safe-area-inset-bottom)); }
+}
 .verse-row.hl-gold { background: var(--hl-gold); }
 .verse-row.hl-sage { background: var(--hl-sage); }
 .verse-row.hl-sky { background: var(--hl-sky); }
@@ -804,6 +889,54 @@ mark.hit { background: var(--gold-soft); color: var(--accent); font-weight: 700;
   flex-wrap: wrap;
 }
 .ms-toolbar-left, .ms-toolbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ms-translate-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 2px 4px 2px 2px;
+}
+.ms-translate-group select {
+  width: auto;
+  min-width: 140px;
+  border: none;
+  background: transparent;
+  padding: 5px 6px;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+.ms-lang-pill {
+  display: inline-block;
+  font-family: var(--font-sans);
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--gold);
+  background: var(--gold-soft);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  padding: 1px 8px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.manuscript-paper[dir="rtl"] {
+  direction: rtl;
+  text-align: right;
+  line-height: 2.0;
+}
+.manuscript-paper[dir="rtl"] .ms-callout,
+.manuscript-paper[dir="rtl"] .ms-quote-stack {
+  border-left: none;
+  border-right: 3.5px solid var(--accent);
+  padding-left: 0;
+  padding-right: 14px;
+}
+@media print {
+  .manuscript-paper {
+    font-family: "Noto Sans Devanagari", "Noto Sans Telugu", "Noto Sans Tamil", "Noto Sans Kannada", "Noto Sans Malayalam", "Noto Sans Bengali", "Noto Sans Gujarati", "Noto Sans Gurmukhi", "Noto Sans Oriya", "Noto Nastaliq Urdu", Georgia, serif !important;
+  }
+}
 
 .manuscript-paper {
   padding: 32px 38px;
