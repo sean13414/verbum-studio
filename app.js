@@ -40,25 +40,27 @@
     return trans === 'TEL_IRV' || trans === 'TEL_OTSA' || trans === 'TEL_WP' || trans === 'PARALLEL_TE';
   }
 
-  /* Clean legacy OCR/encoding quirks common in older Telugu texts (e.g., tel_wp) */
+  /* Universal Telugu Unicode normalizer fixing legacy encoding quirks (e.g., tel_wp) */
   function cleanTeluguText(raw) {
     if (!raw) return '';
     return String(raw)
-      // Remove invisible ZWNJ/ZWJ breaking Telugu consonant conjuncts (e.g. అమ్‌మ -> అమ్మ)
-      .replace(/([\u0C15-\u0C39]\u0C4D)[\u200C\u200D\uFEFF]+([\u0C15-\u0C39])/g, '$1$2')
-      // Join virama split by accidental space (e.g. అమ్‌మ నాదాబు -> అమ్మనాదాబు)
+      // 1. Strip invisible zero-width spaces/joiners (U+200B, U+200C, U+200D, BOM)
+      .replace(/[\u200B\u200C\u200D\uFEFF]/g, '')
+      // 2. Rejoin orphaned Telugu dependent vowel signs separated by space (e.g. "న ాదాబును" -> "నాదాబును")
+      .replace(/\s+([\u0C3E-\u0C4C\u0C55\u0C56\u0C01-\u0C03])/g, '$1')
+      // 3. Reorder backwards vowel-sign-before-conjunct-virama (e.g. "మీ్మ" -> "మ్మీ", universal fix!)
+      .replace(/([\u0C15-\u0C39])([\u0C3E-\u0C4C\u0C55\u0C56])(\u0C4D[\u0C15-\u0C39])/g, '$1$3$2')
+      // 4. Join virama split by accidental space (e.g. "మ్ మ" -> "మ్మ")
       .replace(/([\u0C15-\u0C39]\u0C4D)\s+([\u0C15-\u0C39])/g, '$1$2')
-      // Remove stray single 'ఒ' artifact immediately following comma/semicolon (e.g. కనెను,ఒ ఎస్రోము -> కనెను, ఎస్రోము)
+      // 5. Remove stray single 'ఒ' artifact immediately following comma/semicolon (e.g. "కనెను,ఒ " -> "కనెను, ")
       .replace(/([,;:])\s*ఒ\s+/g, '$1 ')
-      // Ensure clean spacing after Telugu/ASCII commas & semicolons
+      // 6. Ensure clean spacing after commas/semicolons
       .replace(/([,;:])([\u0C00-\u0C7FA-Za-z])/g, '$1 $2')
-      // Common broken Biblical name spellings from legacy Telugu encodings
+      // 7. Rejoin known split biblical names (preserving traditional BSI "నయస్సోనును")
       .replace(/అరా\s+మును/g, 'అరామును')
-      .replace(/అమ్+ీ\s+నాదాబు/g, 'అమ్మీనాదాబు')
-      .replace(/అమ్+నాదాబు/g, 'అమ్మీనాదాబు')
       .replace(/అమ్మీ\s+నాదాబు/g, 'అమ్మీనాదాబు')
       .replace(/అమ్మ\s+నాదాబు/g, 'అమ్మీనాదాబు')
-      .replace(/అమీ్నదాబు|అమ్మనాదాబు/g, 'అమ్మీనాదాబు')
+      .replace(/అమ్మనాదాబు/g, 'అమ్మీనాదాబు')
       .replace(/సల్\s+మోను/g, 'సల్మోను')
       .replace(/\s+/g, ' ')
       .trim();
