@@ -130,6 +130,9 @@
                 <option value="NIV">NIV (Import / Licensed Slot)</option>
                 <option value="PARALLEL">Parallel: KJV + NIV</option>
               </select>
+              <button id="loadFullChapterBtn" class="btn-secondary-sm" type="button" title="Fetch all verses of this chapter online (KJV)">
+                Full Chapter
+              </button>
               <button id="draftFromChapterBtn" class="btn-secondary-sm" type="button" title="Draft a sermon from this passage">
                 Draft Sermon
               </button>
@@ -153,6 +156,7 @@
               <button class="swatch clear" data-hl="none" type="button" title="Clear highlight">&times;</button>
             </div>
             <button id="verseBookmarkBtn" class="btn-chip" type="button">Bookmark</button>
+            <button id="verseXrefBtn" class="btn-chip" type="button">Cross-Refs</button>
             <button id="verseNoteBtn" class="btn-chip" type="button">Add Note</button>
             <button id="verseDraftBtn" class="btn-chip accent" type="button">Draft Sermon</button>
           </div>
@@ -169,6 +173,7 @@
             <button class="c-tab" data-ctab="matthewHenry" type="button">Matthew Henry</button>
             <button class="c-tab" data-ctab="macarthur" type="button">MacArthur</button>
             <button class="c-tab" data-ctab="expositors" type="button">Expositor’s</button>
+            <button class="c-tab" data-ctab="xref" type="button">Cross-Refs</button>
             <button class="c-tab" data-ctab="concordance" type="button">Concordance</button>
             <button class="c-tab" data-ctab="notes" type="button">My Notes</button>
           </div>
@@ -600,7 +605,9 @@
   <script src="bible-meta.js"></script>
   <script src="scripture-corpus.js"></script>
   <script src="commentaries.js"></script>
+  <script src="commentaries-extra.js"></script>
   <script src="concordance.js"></script>
+  <script src="cross-references.js"></script>
   <script src="storage-idb.js"></script>
   <script src="pdf-bible-importer.js"></script>
   <script src="pdf-generator.js"></script>

@@ -96,7 +96,13 @@
   }
 
   function getChapterData(chapterKey) {
-    return window.SCRIPTURE_CORPUS[chapterKey] || state.onlineCache[chapterKey] || null;
+    // Prefer full fetched online chapters when present over partial offline sample excerpts
+    var cached = state.onlineCache[chapterKey];
+    var bundled = window.SCRIPTURE_CORPUS[chapterKey];
+    if (cached && (!bundled || Object.keys(cached.verses || {}).length >= Object.keys(bundled.verses || {}).length)) {
+      return cached;
+    }
+    return bundled || cached || null;
   }
 
   function bookHasOfflineChapters(bookId) {
@@ -234,6 +240,13 @@
     var bgUrl = 'https://www.biblegateway.com/passage/?search=' + encodeURIComponent(meta.name + ' ' + state.currentChapter) + '&version=NIV';
     var nivVerses = getImportedNivVerses(chKey);
     var chData = getChapterData(chKey);
+    var isOnlineFull = chData && state.onlineCache[chKey] === chData;
+    var loadBtn = $('loadFullChapterBtn');
+    if (loadBtn) {
+      loadBtn.textContent = isOnlineFull ? 'Full ✓' : 'Full Chapter';
+      loadBtn.disabled = !!isOnlineFull;
+      loadBtn.style.opacity = isOnlineFull ? '0.6' : '1';
+    }
 
     if (state.translation === 'NIV' || state.translation === 'PARALLEL') {
       notice.classList.remove('hidden');
@@ -244,6 +257,13 @@
         notice.innerHTML = '<span><strong>NIV is copyrighted by Biblica</strong> and not bundled verbatim. Import your licensed NIV JSON in <em>Sources &amp; Import</em> (or add an API.Bible key) — displaying Public Domain KJV alongside.</span>' +
           '<a href="' + bgUrl + '" target="_blank" rel="noopener">Read NIV on BibleGateway &nearr;</a>';
       }
+    } else if (chData && !isOnlineFull && !chData.isComplete) {
+      var shownCount = Object.keys(chData.verses || {}).length;
+      notice.classList.remove('hidden');
+      notice.innerHTML = '<span>Showing <strong>' + shownCount + ' key offline verses</strong> from ' + escapeHtml(meta.name + ' ' + state.currentChapter) + ' (KJV).</span>' +
+        '<button type="button" id="inlineLoadFullBtn" class="btn-chip accent">Load All Verses (KJV)</button>';
+      var inBtn = $('inlineLoadFullBtn');
+      if (inBtn) inBtn.addEventListener('click', function () { fetchChapterOnline(meta, state.currentChapter); });
     } else {
       notice.classList.add('hidden');
     }
@@ -298,10 +318,21 @@
 
     body.innerHTML = html;
     body.querySelectorAll('.verse-row').forEach(function (row) {
-      row.addEventListener('click', function () {
+      row.addEventListener('click', function (ev) {
+        if (ev.target && ev.target.classList && ev.target.classList.contains('verse-xref-badge')) {
+          ev.stopPropagation();
+          state.selectedVerse = Number(ev.target.dataset.xrefV);
+          state.activeCommentary = 'xref';
+          saveState();
+          renderReader();
+          renderCommentary();
+          if (window.innerWidth <= 1024) openMobileDrawer('commentary');
+          return;
+        }
         state.selectedVerse = Number(row.dataset.v);
         renderReader();
         renderVerseActionBar();
+        if (state.activeCommentary === 'xref') renderCommentary();
       });
     });
     renderVerseActionBar();
@@ -318,7 +349,10 @@
     var f = '';
     if (state.bookmarks.some(function (b) { return b.refKey === refKey; })) f += ' ★';
     if (state.notes[refKey]) f += ' ✎';
-    return f ? '<span class="verse-flags">' + f + '</span>' : '';
+    var vNum = refKey.split(':')[2];
+    var curatedCount = (window.CROSS_REFERENCES && window.CROSS_REFERENCES[refKey]) ? window.CROSS_REFERENCES[refKey].length : 0;
+    var badge = curatedCount ? '<span class="verse-xref-badge" data-xref-v="' + vNum + '" title="View cross-references">&#8599; ' + curatedCount + '</span>' : '';
+    return (f ? '<span class="verse-flags">' + f + '</span>' : '') + badge;
   }
 
   function renderVerseActionBar() {
@@ -364,6 +398,10 @@
     var chKey = meta.id + ':' + state.currentChapter;
     var container = $('commentaryContent');
 
+    if (tab === 'xref') {
+      renderChapterCrossRefs(chKey, container);
+      return;
+    }
     if (tab === 'concordance') {
       renderChapterConcordance(chKey, container);
       return;
@@ -398,13 +436,85 @@
         html += '<div class="comm-note-card"><div class="comm-vref">Verse(s) ' + escapeHtml(vr) + '</div><div>' + escapeHtml(bundled.notes[vr]) + '</div></div>';
       });
     } else {
+      var angle = {
+        jfb: 'Historical & exegetical focus: examine who is speaking, the covenant setting in ' + meta.date + ', and how surrounding verses clarify the main idea.',
+        matthewHenry: 'Pastoral & devotional focus: pause to ask what this chapter teaches about God’s character, what sin to confess, and what mercy invites thankfulness.',
+        macarthur: 'Original expository synthesis: trace the primary theological theme (“' + meta.theme + '”) and cross-reference parallel passages before drawing application.',
+        expositors: 'Original literary synthesis: notice genre (' + meta.category + '), repeated keywords, and how ' + meta.name + ' fits inside the broader redemptive story.'
+      }[tab] || '';
       html += '<div class="comm-overview">' +
-        '<strong>Book Overview — ' + escapeHtml(meta.name) + ':</strong> ' + escapeHtml(meta.theme) +
-        '<br/><br/>No bundled chapter note is stored for ' + escapeHtml(meta.name + ' ' + state.currentChapter) + ' yet. You can import your own text/notes for this chapter inside <em>Sources &amp; Import</em>.</div>';
+        '<strong>' + escapeHtml(meta.name + ' ' + state.currentChapter) + ' — Book Study Guide</strong><br/>' +
+        '<em>Theme:</em> ' + escapeHtml(meta.theme) + '<br/>' +
+        '<em>Author / Date / Genre:</em> ' + escapeHtml(meta.author + ' • ' + meta.date + ' • ' + meta.category) +
+        '<br/><br/>' + escapeHtml(angle) +
+        '</div>' +
+        '<p class="muted-sm">No verse-by-verse note is bundled for this specific chapter yet. Check the <strong>Cross-Refs</strong> &amp; <strong>Concordance</strong> tabs, or import full commentary JSON in <em>Sources &amp; Import</em>.</p>';
     }
 
     html += '<p class="comm-desc">' + escapeHtml(cMeta.description) + '</p>';
     container.innerHTML = html;
+  }
+
+  function renderChapterCrossRefs(chKey, container) {
+    var focusRef = state.selectedVerse ? (chKey + ':' + state.selectedVerse) : null;
+    var items = [];
+    if (focusRef && window.getCrossReferences) {
+      items = window.getCrossReferences(focusRef);
+    } else if (window.CROSS_REFERENCES) {
+      var prefix = chKey + ':';
+      var seen = {};
+      Object.keys(window.CROSS_REFERENCES).forEach(function (k) {
+        if (k.startsWith(prefix)) {
+          window.CROSS_REFERENCES[k].forEach(function (r) {
+            if (!seen[r]) { seen[r] = true; items.push({ refKey: r, source: 'From v.' + k.split(':')[2] }); }
+          });
+        }
+      });
+      if (!items.length) {
+        var chData = getChapterData(chKey);
+        var txt = chData ? Object.values(chData.verses).join(' ').toLowerCase() : '';
+        (window.CONCORDANCE_LEXICON || []).forEach(function (lx) {
+          if (lx.keywords.some(function (kw) { return txt.indexOf(kw) !== -1; })) {
+            lx.refs.forEach(function (r) {
+              if (!seen[r] && !r.startsWith(prefix) && items.length < 10) {
+                seen[r] = true;
+                items.push({ refKey: r, source: lx.english.split('/')[0].trim() });
+              }
+            });
+          }
+        });
+      }
+    }
+
+    var heading = focusRef ? ('Cross-References for ' + window.SERMON_ENGINE.formatRefLabel(focusRef)) : ('Cross-References in ' + window.SERMON_ENGINE.formatRefLabel(chKey));
+    var html = '<div class="comm-head"><h4>' + escapeHtml(heading) + '</h4>' +
+      '<span class="badge-pd">' + items.length + ' linked passages</span></div>';
+    if (!focusRef) {
+      html += '<p class="muted-sm" style="margin-bottom:10px;">Tap any verse in the reader to view targeted cross-references for that verse.</p>';
+    }
+    if (!items.length) {
+      html += '<p class="muted-sm">No curated cross-references matched this chapter yet. Try loading the full chapter or tapping a key verse.</p>';
+    } else {
+      items.slice(0, 12).forEach(function (it) {
+        var label = window.SERMON_ENGINE.formatRefLabel(it.refKey);
+        var preview = window.SERMON_ENGINE.getVerseText(it.refKey, state.userImports, state.translation === 'NIV' || state.translation === 'PARALLEL');
+        html += '<div class="xref-card" data-jump-ref="' + escapeHtml(it.refKey) + '">' +
+          '<div class="xref-head"><span class="comm-vref" style="margin:0;">' + escapeHtml(label) + ' &rarr;</span>' +
+          '<span class="pill-subtle">' + escapeHtml(it.source) + '</span></div>' +
+          '<div class="xref-text">' + escapeHtml(preview || 'Tap to open & load passage in the reader.') + '</div>' +
+          '</div>';
+      });
+    }
+    container.innerHTML = html;
+    container.querySelectorAll('[data-jump-ref]').forEach(function (card) {
+      card.addEventListener('click', function () {
+        var p = window.SERMON_ENGINE.parseRefKey(card.dataset.jumpRef);
+        if (!p) return;
+        openBook(p.bookId, p.chapter, p.verse);
+        closeMobileDrawers();
+        toast('Opened ' + window.SERMON_ENGINE.formatRefLabel(card.dataset.jumpRef));
+      });
+    });
   }
 
   function renderChapterConcordance(chKey, container) {
@@ -741,11 +851,26 @@
       '<textarea id="sermonCustomNotes" class="ms-notes-box" rows="3" placeholder="Add personal stories, local announcements, or delivery cues (included in PDF download)...">' + escapeHtml(s.customNotes || '') + '</textarea></div>';
 
     if (s.supportRefs && s.supportRefs.length) {
-      html += '<p class="muted-sm" style="margin-top:18px;border-top:1px solid var(--border);padding-top:10px;"><strong>Cross-References:</strong> ' +
-        s.supportRefs.map(function (r) { return escapeHtml(r); }).join('  &bull;  ') + '</p>';
+      html += '<div style="margin-top:18px;border-top:1px solid var(--border);padding-top:10px;">' +
+        '<div class="muted-sm" style="margin-bottom:6px;"><strong>Cross-References (tap to read):</strong></div>' +
+        s.supportRefs.map(function (r) {
+          return '<button type="button" class="ms-xref-pill" data-sermon-ref="' + escapeHtml(r) + '">' + escapeHtml(r) + ' &rarr;</button>';
+        }).join('') + '</div>';
     }
 
     el.innerHTML = html;
+
+    el.querySelectorAll('[data-sermon-ref]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var raw = btn.dataset.sermonRef || '';
+        var m = raw.match(/^(.+?)\s+(\d+)(?::(\d+))?$/);
+        if (!m) return;
+        var bMeta = window.BIBLE_META.find(function (b) { return b.name.toLowerCase() === m[1].toLowerCase(); });
+        if (!bMeta) return;
+        openBook(bMeta.id, Number(m[2]), m[3] ? Number(m[3]) : null);
+        switchTab('study');
+      });
+    });
 
     // Live edit binding back to currentSermon object
     el.querySelectorAll('[data-bind]').forEach(function (node) {
@@ -1080,6 +1205,13 @@
       saveState();
       renderReader();
     });
+    var loadFullBtn = $('loadFullChapterBtn');
+    if (loadFullBtn) {
+      loadFullBtn.addEventListener('click', function () {
+        var meta = getBookMeta(state.currentBookId);
+        fetchChapterOnline(meta, state.currentChapter);
+      });
+    }
     $('draftFromChapterBtn').addEventListener('click', function () {
       var meta = getBookMeta(state.currentBookId);
       launchSermonDraft(meta.name + ' ' + state.currentChapter);
@@ -1117,6 +1249,16 @@
       updateLibraryBadge();
       renderReader();
     });
+    var xrefBtn = $('verseXrefBtn');
+    if (xrefBtn) {
+      xrefBtn.addEventListener('click', function () {
+        if (!state.selectedVerse) return;
+        state.activeCommentary = 'xref';
+        saveState();
+        renderCommentary();
+        if (window.innerWidth <= 1024) openMobileDrawer('commentary');
+      });
+    }
     $('verseNoteBtn').addEventListener('click', function () {
       if (!state.selectedVerse) return;
       openNoteModal(state.currentBookId + ':' + state.currentChapter + ':' + state.selectedVerse);

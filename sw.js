@@ -1,5 +1,5 @@
 /* Verbum Studio — Offline-First Service Worker (iOS Safari & Android Chrome PWA) */
-const CACHE_NAME = 'verbum-studio-v3';
+const CACHE_NAME = 'verbum-studio-v4';
 
 const CORE_ASSETS = [
   './',
@@ -13,7 +13,9 @@ const CORE_ASSETS = [
   './bible-meta.js',
   './scripture-corpus.js',
   './commentaries.js',
+  './commentaries-extra.js',
   './concordance.js',
+  './cross-references.js',
   './manifest.webmanifest',
   './icon.svg',
   './icon-180.png',
