@@ -473,33 +473,8 @@
 
     if (teluguMode) {
       if (telData) {
-        notice.classList.remove('hidden');
-        if (state.translation === 'TEL_WP') {
-          var wpTruncCount = 0;
-          var wpEditedCount = 0;
-          Object.keys(telData.verses || {}).forEach(function (vn) {
-            if (getTeluguVerseOverride(telMeta.id, chKey + ':' + vn)) {
-              wpEditedCount++;
-            } else if (isTeluguWpTruncated(cleanTeluguText(telData.verses[vn]))) {
-              wpTruncCount++;
-            }
-          });
-          var extraParts = [];
-          if (wpEditedCount > 0) extraParts.push('<strong>' + wpEditedCount + ' edited</strong>');
-          if (wpTruncCount > 0) extraParts.push('<strong>' + wpTruncCount + ' incomplete</strong> in source (tap badge to compare IRV)');
-          var truncNote = extraParts.length ? (' &middot; ' + extraParts.join(' &middot; ')) : '';
-          notice.innerHTML = '<span>Showing <strong>' + escapeHtml(telMeta.label) + '</strong> (' + Object.keys(telData.verses).length + ' verses, auto-cleaned' + truncNote + ')</span>' +
-            '<button type="button" id="switchCleanIrvBtn" class="btn-chip accent">Switch to IRV (Clean)</button>';
-          var swIrv = $('switchCleanIrvBtn');
-          if (swIrv) swIrv.addEventListener('click', function () {
-            state.translation = 'TEL_IRV';
-            saveState();
-            renderReader();
-          });
-        } else {
-          notice.innerHTML = '<span>Showing <strong>' + escapeHtml(telMeta.label) + '</strong> (' + Object.keys(telData.verses).length + ' verses, cached offline).</span>' +
-            '<span class="muted-sm">Use A+ / A- at top for big print.</span>';
-        }
+        notice.classList.add('hidden');
+        notice.innerHTML = '';
       } else if (telCacheKey && pendingTeluguFetches[telCacheKey]) {
         notice.classList.remove('hidden');
         notice.innerHTML = '<span>Loading <strong>' + escapeHtml(telMeta.label) + '</strong> for ' + escapeHtml(meta.name + ' ' + state.currentChapter) + '…</span>';
