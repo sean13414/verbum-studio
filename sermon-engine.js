@@ -33,6 +33,9 @@
     if (preferNiv && userImports && userImports.niv && userImports.niv[p.chapterKey] && p.verse && userImports.niv[p.chapterKey][p.verse]) {
       return userImports.niv[p.chapterKey][p.verse];
     }
+    if (userImports && userImports.full_kjv && userImports.full_kjv[p.chapterKey] && p.verse && userImports.full_kjv[p.chapterKey][p.verse]) {
+      return userImports.full_kjv[p.chapterKey][p.verse];
+    }
     var ch = (global.SCRIPTURE_CORPUS || {})[p.chapterKey];
     if (!ch || !ch.verses) {
       if (userImports && userImports.niv && userImports.niv[p.chapterKey] && p.verse && userImports.niv[p.chapterKey][p.verse]) {
@@ -41,7 +44,6 @@
       return '';
     }
     if (p.verse && ch.verses[p.verse]) return ch.verses[p.verse];
-    // Fallback to first available verse in chapter
     var keys = Object.keys(ch.verses).sort(function (a, b) { return Number(a) - Number(b); });
     return keys.length ? ch.verses[keys[0]] : '';
   }

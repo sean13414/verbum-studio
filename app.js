@@ -19,9 +19,13 @@
     notes: {},      // refKey -> { refLabel, text, updatedAt }
     savedSermons: [],
     onlineCache: {}, // chapterKey -> { bookId, book, chapter, translation, title, verses }
-    userImports: { niv: {}, jfb: {}, matthewHenry: {}, macarthur: {}, expositors: {} },
+    userImports: { full_kjv: {}, niv: {}, jfb: {}, matthewHenry: {}, macarthur: {}, expositors: {} },
     apiSettings: { apiBibleKey: '', apiBibleId: '', aiEndpoint: '', aiModel: 'gpt-4o-mini', aiKey: '' }
   };
+
+  var pendingFetches = {};
+  var failedFetches = {};
+  var idbHydrated = false;
 
   var state = loadState();
   var currentSermon = null;
@@ -60,7 +64,7 @@
     });
     return window.VERBUM_IDB.getAllSlots().then(function (idbSlots) {
       var migrations = [];
-      ['niv', 'jfb', 'matthewHenry', 'macarthur', 'expositors'].forEach(function (slot) {
+      ['full_kjv', 'niv', 'jfb', 'matthewHenry', 'macarthur', 'expositors'].forEach(function (slot) {
         var existing = idbSlots[slot] || {};
         var legacy = legacyImports[slot] || {};
         if (hasLegacy && Object.keys(legacy).length > 0 && Object.keys(existing).length === 0) {
@@ -96,9 +100,24 @@
   }
 
   function getChapterData(chapterKey) {
-    // Prefer full fetched online chapters when present over partial offline sample excerpts
-    var cached = state.onlineCache[chapterKey];
+    // 1. Prefer complete KJV stored in IndexedDB (from 1-tap full Bible download or auto-fetch)
+    var full = state.userImports && state.userImports.full_kjv && state.userImports.full_kjv[chapterKey];
     var bundled = window.SCRIPTURE_CORPUS[chapterKey];
+    if (full && Object.keys(full).length > 0) {
+      var parts = chapterKey.split(':');
+      var bMeta = getBookMeta(parts[0]);
+      return {
+        bookId: parts[0],
+        book: bMeta.name,
+        chapter: Number(parts[1]),
+        translation: 'KJV',
+        title: (bundled && bundled.title) || (bMeta.name + ' ' + parts[1]),
+        verses: full,
+        isComplete: true
+      };
+    }
+    // 2. Fallback to onlineCache (if any) or curated offline sample
+    var cached = state.onlineCache[chapterKey];
     if (cached && (!bundled || Object.keys(cached.verses || {}).length >= Object.keys(bundled.verses || {}).length)) {
       return cached;
     }
@@ -108,6 +127,7 @@
   function bookHasOfflineChapters(bookId) {
     return Object.keys(window.SCRIPTURE_CORPUS).some(function (k) { return k.startsWith(bookId + ':'); }) ||
            Object.keys(state.onlineCache).some(function (k) { return k.startsWith(bookId + ':'); }) ||
+           Object.keys((state.userImports && state.userImports.full_kjv) || {}).some(function (k) { return k.startsWith(bookId + ':'); }) ||
            Object.keys((state.userImports && state.userImports.niv) || {}).some(function (k) { return k.startsWith(bookId + ':'); });
   }
 
@@ -240,11 +260,11 @@
     var bgUrl = 'https://www.biblegateway.com/passage/?search=' + encodeURIComponent(meta.name + ' ' + state.currentChapter) + '&version=NIV';
     var nivVerses = getImportedNivVerses(chKey);
     var chData = getChapterData(chKey);
-    var isOnlineFull = chData && state.onlineCache[chKey] === chData;
+    var isOnlineFull = !!(chData && (chData.isComplete || state.onlineCache[chKey] === chData));
     var loadBtn = $('loadFullChapterBtn');
     if (loadBtn) {
-      loadBtn.textContent = isOnlineFull ? 'Full ✓' : 'Full Chapter';
-      loadBtn.disabled = !!isOnlineFull;
+      loadBtn.textContent = isOnlineFull ? 'Full ✓' : (pendingFetches[chKey] ? 'Loading...' : 'Full Chapter');
+      loadBtn.disabled = isOnlineFull || !!pendingFetches[chKey];
       loadBtn.style.opacity = isOnlineFull ? '0.6' : '1';
     }
 
@@ -257,15 +277,28 @@
         notice.innerHTML = '<span><strong>NIV is copyrighted by Biblica</strong> and not bundled verbatim. Import your licensed NIV JSON in <em>Sources &amp; Import</em> (or add an API.Bible key) — displaying Public Domain KJV alongside.</span>' +
           '<a href="' + bgUrl + '" target="_blank" rel="noopener">Read NIV on BibleGateway &nearr;</a>';
       }
-    } else if (chData && !isOnlineFull && !chData.isComplete) {
+    } else if (!isOnlineFull && pendingFetches[chKey]) {
+      notice.classList.remove('hidden');
+      notice.innerHTML = '<span>Loading <strong>all verses</strong> of ' + escapeHtml(meta.name + ' ' + state.currentChapter) + ' (KJV)...</span>';
+    } else if (chData && !isOnlineFull) {
       var shownCount = Object.keys(chData.verses || {}).length;
       notice.classList.remove('hidden');
-      notice.innerHTML = '<span>Showing <strong>' + shownCount + ' key offline verses</strong> from ' + escapeHtml(meta.name + ' ' + state.currentChapter) + ' (KJV).</span>' +
-        '<button type="button" id="inlineLoadFullBtn" class="btn-chip accent">Load All Verses (KJV)</button>';
+      notice.innerHTML = '<span>Showing <strong>' + shownCount + ' offline sample verses</strong> of ' + escapeHtml(meta.name + ' ' + state.currentChapter) + '.</span>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+        '<button type="button" id="inlineLoadFullBtn" class="btn-chip accent">Load All Verses</button>' +
+        '<button type="button" id="inlineGoOfflineAllBtn" class="btn-chip">Download Full Bible</button>' +
+        '</div>';
       var inBtn = $('inlineLoadFullBtn');
-      if (inBtn) inBtn.addEventListener('click', function () { fetchChapterOnline(meta, state.currentChapter); });
+      if (inBtn) inBtn.addEventListener('click', function () { fetchChapterOnline(meta, state.currentChapter, true); });
+      var dlBtn = $('inlineGoOfflineAllBtn');
+      if (dlBtn) dlBtn.addEventListener('click', function () { switchTab('sources'); });
     } else {
       notice.classList.add('hidden');
+    }
+
+    // Automatically fetch full chapter once hydrated from IndexedDB if incomplete (no extra click!)
+    if (idbHydrated && !isOnlineFull && !pendingFetches[chKey] && !failedFetches[chKey]) {
+      fetchChapterOnline(meta, state.currentChapter, false);
     }
 
     var body = $('readerBody');
@@ -366,27 +399,116 @@
     bar.classList.remove('hidden');
   }
 
-  function fetchChapterOnline(meta, chNum) {
-    var url = 'https://bible-api.com/' + encodeURIComponent(meta.name + ' ' + chNum) + '?translation=kjv';
-    toast('Fetching ' + meta.name + ' ' + chNum + '...');
-    fetch(url)
-      .then(function (r) { if (!r.ok) throw new Error('Network response error'); return r.json(); })
+  function fetchChapterOnline(meta, chNum, userInitiated) {
+    var key = meta.id + ':' + chNum;
+    if (pendingFetches[key]) return;
+    pendingFetches[key] = true;
+    delete failedFetches[key];
+    if (userInitiated) toast('Loading full chapter: ' + meta.name + ' ' + chNum + '...');
+    renderReader();
+
+    var slug = meta.name.toLowerCase().replace(/\s+/g, '');
+    var urlPrimary = 'https://bible-api.com/' + encodeURIComponent(meta.name + ' ' + chNum) + '?translation=kjv';
+    var urlFallback = 'https://cdn.jsdelivr.net/gh/wldeh/bible-api/bibles/en-kjv/books/' + encodeURIComponent(slug) + '/chapters/' + chNum + '.json';
+
+    function parseBibleApiResponse(data) {
+      var verses = {};
+      if (Array.isArray(data.verses)) {
+        data.verses.forEach(function (v) {
+          verses[v.verse] = String(v.text || '').replace(/\s+/g, ' ').trim();
+        });
+      } else if (Array.isArray(data.data)) {
+        data.data.forEach(function (v) {
+          var vn = String(v.verse);
+          if (!verses[vn] && v.text) verses[vn] = String(v.text).replace(/\s+/g, ' ').trim();
+        });
+      }
+      return verses;
+    }
+
+    fetch(urlPrimary)
+      .then(function (r) { if (!r.ok) throw new Error('primary failed'); return r.json(); })
+      .catch(function () {
+        return fetch(urlFallback).then(function (r) { if (!r.ok) throw new Error('fallback failed'); return r.json(); });
+      })
       .then(function (data) {
-        var verses = {};
-        (data.verses || []).forEach(function (v) { verses[v.verse] = v.text.replace(/\s+/g, ' ').trim(); });
-        var key = meta.id + ':' + chNum;
-        state.onlineCache[key] = {
-          bookId: meta.id, book: meta.name, chapter: chNum, translation: 'KJV',
-          title: meta.name + ' ' + chNum + ' (Fetched Online)',
-          verses: verses
-        };
-        saveState();
+        var verses = parseBibleApiResponse(data);
+        var count = Object.keys(verses).length;
+        if (!count) throw new Error('empty chapter');
+        if (!state.userImports.full_kjv) state.userImports.full_kjv = {};
+        state.userImports.full_kjv[key] = verses;
+        // Persist in IndexedDB so full chapter is available offline forever (never eats localStorage!)
+        Promise.resolve(window.VERBUM_IDB ? window.VERBUM_IDB.setSlot('full_kjv', state.userImports.full_kjv) : true);
+        delete pendingFetches[key];
         renderBookList();
-        renderReader();
-        toast('Loaded ' + meta.name + ' ' + chNum + ' (KJV) and cached locally!');
+        if (state.currentBookId === meta.id && state.currentChapter === chNum) {
+          renderReader();
+          if (state.activeCommentary === 'xref' || state.activeCommentary === 'concordance') renderCommentary();
+        }
+        if (userInitiated) toast('Loaded all ' + count + ' verses of ' + meta.name + ' ' + chNum + '!');
       })
       .catch(function () {
-        toast('Offline or unable to reach bible-api.com. Try BibleGateway link.');
+        delete pendingFetches[key];
+        failedFetches[key] = true;
+        if (state.currentBookId === meta.id && state.currentChapter === chNum) renderReader();
+        if (userInitiated) toast('Offline or unable to reach Bible API right now.');
+      });
+  }
+
+  function downloadFullKjvOffline() {
+    var btn = $('downloadFullKjvBtn');
+    var statusEl = $('fullKjvStatusText');
+    var wrap = $('fullKjvProgressWrap');
+    var bar = $('fullKjvProgressBar');
+    if (btn) { btn.disabled = true; btn.textContent = 'Downloading...'; }
+    if (wrap) wrap.classList.remove('hidden');
+    if (bar) bar.style.width = '20%';
+    if (statusEl) statusEl.textContent = 'Downloading complete KJV Bible (~4.3 MB) from public-domain CDN...';
+
+    var primary = 'https://cdn.jsdelivr.net/gh/thiagobodruk/bible@master/json/en_kjv.json';
+    var fallback = 'https://raw.githubusercontent.com/thiagobodruk/bible/master/json/en_kjv.json';
+
+    fetch(primary)
+      .then(function (r) { if (!r.ok) throw new Error('CDN error'); return r.text(); })
+      .catch(function () { return fetch(fallback).then(function (r) { if (!r.ok) throw new Error('Raw error'); return r.text(); }); })
+      .then(function (rawText) {
+        if (bar) bar.style.width = '68%';
+        if (statusEl) statusEl.textContent = 'Indexing all 66 books & 1,189 chapters into IndexedDB...';
+        var clean = rawText.replace(/^\uFEFF/, '').trim();
+        var booksArr = JSON.parse(clean);
+        var fullMap = {};
+        var totalVerses = 0;
+        var bookCount = Math.min(booksArr.length, window.BIBLE_META.length);
+        for (var b = 0; b < bookCount; b++) {
+          var meta = window.BIBLE_META[b];
+          var chapters = booksArr[b].chapters || [];
+          for (var c = 0; c < chapters.length; c++) {
+            var vArr = chapters[c] || [];
+            var vObj = {};
+            for (var v = 0; v < vArr.length; v++) {
+              vObj[String(v + 1)] = String(vArr[v] || '').replace(/\s+/g, ' ').trim();
+              totalVerses++;
+            }
+            fullMap[meta.id + ':' + (c + 1)] = vObj;
+          }
+        }
+        state.userImports.full_kjv = fullMap;
+        return window.VERBUM_IDB.setSlot('full_kjv', fullMap).then(function () {
+          if (bar) bar.style.width = '100%';
+          var chTotal = Object.keys(fullMap).length;
+          if (btn) { btn.disabled = false; btn.textContent = 'Offline Ready ✓'; }
+          if (statusEl) statusEl.innerHTML = '<strong>Complete KJV saved offline!</strong> ' + bookCount + ' books, ' + chTotal.toLocaleString() + ' chapters, and ' + totalVerses.toLocaleString() + ' verses are stored inside your device’s IndexedDB.';
+          renderBookList();
+          renderReader();
+          renderCommentary();
+          renderSourcesSettings();
+          toast('All ' + totalVerses.toLocaleString() + ' KJV verses saved offline!');
+        });
+      })
+      .catch(function (err) {
+        if (btn) { btn.disabled = false; btn.textContent = 'Retry Download'; }
+        if (statusEl) statusEl.textContent = 'Download failed (' + err.message + '). Check your internet connection and tap Retry.';
+        toast('Could not download full KJV Bible.');
       });
   }
 
@@ -598,8 +720,20 @@
              e.keywords.some(function (k) { return k.indexOf(q) !== -1 || q.indexOf(k) !== -1; });
     });
 
-    // Search all verses in bundled + onlineCache + imported NIV corpus
+    // Search all verses in bundled + full_kjv (IndexedDB) + onlineCache + imported NIV corpus
     var combined = Object.assign({}, window.SCRIPTURE_CORPUS, state.onlineCache);
+    var fullKjv = (state.userImports && state.userImports.full_kjv) || {};
+    Object.keys(fullKjv).forEach(function (chKey) {
+      var parts = chKey.split(':');
+      var bMeta = getBookMeta(parts[0]);
+      combined[chKey] = {
+        bookId: parts[0],
+        book: bMeta.name,
+        chapter: Number(parts[1]),
+        translation: 'KJV',
+        verses: fullKjv[chKey]
+      };
+    });
     var nivImports = (state.userImports && state.userImports.niv) || {};
     Object.keys(nivImports).forEach(function (chKey) {
       var parts = chKey.split(':');
@@ -992,7 +1126,16 @@
   /* ==================== SOURCES & IMPORT TAB ==================== */
   function renderSourcesSettings() {
     var statusEl = $('importStatusList');
-    var labels = { niv: 'NIV Bible', jfb: 'JFB Commentary', matthewHenry: 'Matthew Henry', macarthur: 'MacArthur Notes', expositors: 'Expositor’s Series' };
+    var labels = { full_kjv: 'Full KJV Offline', niv: 'NIV Bible', jfb: 'JFB Commentary', matthewHenry: 'Matthew Henry', macarthur: 'MacArthur Notes', expositors: 'Expositor’s Series' };
+    var fullKjvCount = Object.keys((state.userImports && state.userImports.full_kjv) || {}).length;
+    var kjvBtn = $('downloadFullKjvBtn');
+    var kjvTxt = $('fullKjvStatusText');
+    if (fullKjvCount >= 1189) {
+      if (kjvBtn) kjvBtn.textContent = 'Offline Ready ✓';
+      if (kjvTxt) kjvTxt.innerHTML = '<strong>Complete KJV saved offline!</strong> All 66 books &amp; ' + fullKjvCount.toLocaleString() + ' chapters are ready in IndexedDB — zero missing verses.';
+    } else if (fullKjvCount > 0 && kjvTxt) {
+      kjvTxt.innerHTML = '<strong>' + fullKjvCount.toLocaleString() + ' of 1,189</strong> full KJV chapters cached offline so far. Tap <strong>Download Full KJV</strong> to grab every remaining chapter at once.';
+    }
     statusEl.innerHTML = Object.keys(labels).map(function (k) {
       var slotObj = state.userImports[k] || {};
       var cnt = Object.keys(slotObj).length;
@@ -1205,11 +1348,15 @@
       saveState();
       renderReader();
     });
+    var dlFullKjvBtn = $('downloadFullKjvBtn');
+    if (dlFullKjvBtn) {
+      dlFullKjvBtn.addEventListener('click', downloadFullKjvOffline);
+    }
     var loadFullBtn = $('loadFullChapterBtn');
     if (loadFullBtn) {
       loadFullBtn.addEventListener('click', function () {
         var meta = getBookMeta(state.currentBookId);
-        fetchChapterOnline(meta, state.currentChapter);
+        fetchChapterOnline(meta, state.currentChapter, true);
       });
     }
     $('draftFromChapterBtn').addEventListener('click', function () {
@@ -1511,6 +1658,7 @@
 
   // Hydrate large imported Bibles/commentaries asynchronously from IndexedDB
   hydrateImportsFromIDB().then(function () {
+    idbHydrated = true;
     renderBookList();
     renderReader();
     renderCommentary();
