@@ -1309,6 +1309,7 @@
   function renderSermonManuscript(s) {
     var el = $('sermonManuscript');
     el.setAttribute('dir', s.isRtl ? 'rtl' : 'ltr');
+    el.setAttribute('lang', s.lang || 'en');
     var transTag = String(s.translation || 'KJV').indexOf('NIV') !== -1 ? 'NIV' : 'KJV';
     var pacing = s.pacing || { totalMinutes: 30, introMin: 4, pointMin: 7, conclusionMin: 5, tableRows: [] };
     var L = (s.uiLabels) || (window.SERMON_TRANSLATOR ? window.SERMON_TRANSLATOR.getUiLabels(s.lang || 'en') : null) || {
