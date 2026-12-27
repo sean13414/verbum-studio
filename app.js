@@ -165,6 +165,158 @@
       : 'No local Telugu verse fixes saved yet.';
   }
 
+  function resolvePreferredTeluguTrans() {
+    if (state.translation === 'TEL_WP' || state.translation === 'TEL_IRV' || state.translation === 'TEL_OTSA') {
+      return { id: TELUGU_TRANSLATIONS[state.translation].id, label: TELUGU_TRANSLATIONS[state.translation].label };
+    }
+    var fixes = (state.userImports && state.userImports.telugu_fixes) || {};
+    var hasWpFixes = Object.keys(fixes).some(function (k) { return k.indexOf('tel_wp|') === 0; });
+    if (hasWpFixes) return { id: 'tel_wp', label: TELUGU_TRANSLATIONS.TEL_WP.label };
+    return { id: 'tel_irv', label: TELUGU_TRANSLATIONS.TEL_IRV.label };
+  }
+
+  function fetchTeluguChapterPromise(transId, meta, chNum) {
+    var chKey = meta.id + ':' + chNum;
+    var ck = transId + '|' + chKey;
+    var cached = getCachedTeluguChapter(transId, chKey);
+    if (cached && cached.verses && Object.keys(cached.verses).length) {
+      return Promise.resolve(cached);
+    }
+    var usfm = toUsfmCode(meta.id);
+    var url = 'https://bible.helloao.org/api/' + encodeURIComponent(transId) + '/' + encodeURIComponent(usfm) + '/' + chNum + '.json';
+    return fetch(url)
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (data) {
+        var ch = data && data.chapter;
+        var verses = {};
+        ((ch && ch.content) || []).forEach(function (item) {
+          if (!item || item.type !== 'verse' || !item.number) return;
+          var parts = Array.isArray(item.content) ? item.content : [item.content];
+          var txt = parts.map(function (p) {
+            if (typeof p === 'string') return p;
+            if (p && typeof p === 'object' && p.text) return p.text;
+            return '';
+          }).join(' ').replace(/\s+/g, ' ').trim();
+          if (txt) verses[String(item.number)] = cleanTeluguText(txt);
+        });
+        if (!Object.keys(verses).length) throw new Error('No verses returned');
+        var entry = { bookName: (data.book && data.book.name) || meta.name, verses: verses };
+        if (!state.userImports.full_telugu) state.userImports.full_telugu = {};
+        state.userImports.full_telugu[ck] = entry;
+        Promise.resolve(window.VERBUM_IDB ? window.VERBUM_IDB.setSlot('full_telugu', state.userImports.full_telugu) : true);
+        return entry;
+      })
+      .catch(function () { return null; });
+  }
+
+  function parseBibleRefSegments(refStr) {
+    if (!refStr || !Array.isArray(window.BIBLE_META)) return [];
+    var books = window.BIBLE_META.slice().sort(function (a, b) { return b.name.length - a.name.length; });
+    var segments = String(refStr).split(/\s*;\s*/);
+    var out = [];
+    segments.forEach(function (seg) {
+      var s = seg.replace(/\([^)]*\)/g, '').trim();
+      if (!s) return;
+      var matchedMeta = null;
+      var rest = '';
+      for (var i = 0; i < books.length; i++) {
+        var b = books[i];
+        var names = [b.name];
+        if (b.id === 'psa') names.push('Psalm');
+        if (b.id === 'sng') names.push('Song of Songs');
+        for (var j = 0; j < names.length; j++) {
+          var esc = names[j].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          var re = new RegExp('^' + esc + '\\s+(.+)$', 'i');
+          var m = s.match(re);
+          if (m) { matchedMeta = b; rest = m[1].trim(); break; }
+        }
+        if (matchedMeta) break;
+      }
+      if (!matchedMeta) return;
+      var cm = rest.match(/^(\d+)(?:\s*:\s*([\d,\s\u2013\u2014\-]+))?/);
+      if (!cm) return;
+      var chNum = parseInt(cm[1], 10);
+      if (!chNum || chNum < 1 || chNum > matchedMeta.chapters) return;
+      var vList = [];
+      if (cm[2]) {
+        cm[2].split(',').forEach(function (part) {
+          var p = part.trim();
+          if (!p) return;
+          var rm = p.match(/^(\d+)\s*[\u2013\u2014\-]\s*(\d+)$/);
+          if (rm) {
+            var a = parseInt(rm[1], 10), z = parseInt(rm[2], 10);
+            if (a > z) { var t = a; a = z; z = t; }
+            for (var n = a; n <= Math.min(z, a + 40); n++) vList.push(String(n));
+          } else if (/^\d+$/.test(p)) {
+            vList.push(String(parseInt(p, 10)));
+          }
+        });
+      }
+      out.push({ meta: matchedMeta, chapter: chNum, verses: vList });
+    });
+    return out;
+  }
+
+  function resolveDirectTeluguVerseText(refStr, transId) {
+    var segs = parseBibleRefSegments(refStr);
+    if (!segs.length) return Promise.resolve('');
+    return Promise.all(segs.map(function (seg) {
+      return fetchTeluguChapterPromise(transId, seg.meta, seg.chapter).then(function (chData) {
+        if (!chData || !chData.verses) return '';
+        var chKey = seg.meta.id + ':' + seg.chapter;
+        var nums = seg.verses.length
+          ? seg.verses
+          : Object.keys(chData.verses).sort(function (a, b) { return Number(a) - Number(b); }).slice(0, 6);
+        var parts = [];
+        nums.forEach(function (vn) {
+          var ov = getTeluguVerseOverride(transId, chKey + ':' + vn);
+          var txt = ov ? ov.text : (chData.verses[vn] ? cleanTeluguText(chData.verses[vn]) : '');
+          if (txt) parts.push(txt);
+        });
+        return parts.join(' ').trim();
+      });
+    })).then(function (chunks) {
+      return chunks.filter(Boolean).join(' ').trim();
+    });
+  }
+
+  function resolveDirectTeluguVersesForSermon(sermon) {
+    var trans = resolvePreferredTeluguTrans();
+    var result = {
+      transId: trans.id,
+      transLabel: trans.label,
+      scriptureText: '',
+      points: [],
+      conclusionVerseText: ''
+    };
+    var jobs = [];
+    if (sermon.primaryRefLabel) {
+      jobs.push(resolveDirectTeluguVerseText(sermon.primaryRefLabel, trans.id).then(function (txt) {
+        if (txt) result.scriptureText = txt;
+      }));
+    }
+    if (sermon.conclusionRefLabel) {
+      jobs.push(resolveDirectTeluguVerseText(sermon.conclusionRefLabel, trans.id).then(function (txt) {
+        if (txt) result.conclusionVerseText = txt;
+      }));
+    }
+    (sermon.points || []).forEach(function (pt, idx) {
+      var slot = { verseText: '', supportVerseText: '' };
+      result.points[idx] = slot;
+      if (pt.refLabel) {
+        jobs.push(resolveDirectTeluguVerseText(pt.refLabel, trans.id).then(function (txt) {
+          if (txt) slot.verseText = txt;
+        }));
+      }
+      if (pt.supportRefLabel) {
+        jobs.push(resolveDirectTeluguVerseText(pt.supportRefLabel, trans.id).then(function (txt) {
+          if (txt) slot.supportVerseText = txt;
+        }));
+      }
+    });
+    return Promise.all(jobs).then(function () { return result; });
+  }
+
   function getCachedTeluguChapter(transId, chKey) {
     var slot = state.userImports && state.userImports.full_telugu;
     return (slot && slot[transId + '|' + chKey]) || null;
@@ -1553,16 +1705,21 @@
     var el = $('sermonManuscript');
     el.setAttribute('dir', s.isRtl ? 'rtl' : 'ltr');
     el.setAttribute('lang', s.lang || 'en');
-    var transTag = String(s.translation || 'KJV').indexOf('NIV') !== -1 ? 'NIV' : 'KJV';
+    var isTranslated = s.lang && s.lang !== 'en';
     var pacing = s.pacing || { totalMinutes: 30, introMin: 4, pointMin: 7, conclusionMin: 5, tableRows: [] };
     var L = (s.uiLabels) || (window.SERMON_TRANSLATOR ? window.SERMON_TRANSLATOR.getUiLabels(s.lang || 'en') : null) || {
       outlineSuffix: 'MINUTE SERMON OUTLINE', primaryText: 'Primary Text', supporting: 'Supporting',
       movement: 'Movement', scriptureFocus: 'Scripture Focus', pacing: 'Pacing',
       primaryReading: 'PRIMARY READING', bigIdea: 'Big Idea', minutes: 'Minutes', minShort: 'min',
       discussion: 'Discussion Questions', closingPrayer: 'Closing Prayer', wordStudy: 'Word Study',
-      commentaries: 'Commentary Perspectives', illustration: 'Sermon Illustration', notes: 'Additional Preacher Notes'
+      commentaries: 'Commentary Perspectives', illustration: 'Sermon Illustration', notes: 'Additional Preacher Notes',
+      optional: 'Optional', studyDesk: 'Study Desk', smallGroup: 'Small Group', benediction: 'Benediction',
+      crossRefsLabel: 'Cross-References (tap to read):',
+      notesPlaceholder: 'Add personal stories, local announcements, or delivery cues (included in PDF download)...',
+      applicationLabel: 'Application', transTag: ''
     };
-    var langBadge = (s.lang && s.lang !== 'en') ? '<span class="ms-lang-pill">' + escapeHtml(s.langNative || s.langName || s.lang) + '</span>' : '';
+    var transTag = (isTranslated && L.transTag) ? L.transTag : (String(s.translation || 'KJV').indexOf('NIV') !== -1 ? 'NIV' : 'KJV');
+    var langBadge = isTranslated ? '<span class="ms-lang-pill">' + escapeHtml(s.langNative || s.langName || s.lang) + '</span>' : '';
 
     var html = '<div class="ms-banner model-banner">' +
       '<div class="ms-kicker">' + escapeHtml(pacing.totalMinutes + ' ' + L.outlineSuffix) + langBadge + '</div>' +
@@ -1628,7 +1785,7 @@
         }).join('') + '</ul>';
       } else {
         html += '<p class="editable" contenteditable="true" data-pt-idx="' + i + '" data-pt-field="exposition">' + escapeHtml(p.exposition) + '</p>';
-        if (p.application) html += '<div class="ms-point-app"><strong>Application:</strong> ' + escapeHtml(p.application) + '</div>';
+        if (p.application) html += '<div class="ms-point-app"><strong>' + escapeHtml(L.applicationLabel || 'Application') + ':</strong> ' + escapeHtml(p.application) + '</div>';
       }
       html += '</div>';
     });
@@ -1649,7 +1806,7 @@
 
     // Optional Study Appendix
     if (s.illustration) {
-      html += '<div class="ms-section"><div class="ms-move-head"><h3>' + escapeHtml(L.illustration) + '</h3><span class="ms-min-label">Optional</span></div>' +
+      html += '<div class="ms-section"><div class="ms-move-head"><h3>' + escapeHtml(L.illustration) + '</h3><span class="ms-min-label">' + escapeHtml(L.optional || 'Optional') + '</span></div>' +
         '<div class="ms-callout"><div class="editable" contenteditable="true" data-bind="illustration" style="font-style:italic;">' + escapeHtml(s.illustration) + '</div></div></div>';
     }
     if (s.wordStudy) {
@@ -1658,7 +1815,7 @@
         '<ul class="ms-model-bullets"><li><strong>' + escapeHtml(ws.term + ' ' + ws.original + ' (' + ws.pron + ')') + ':</strong> ' + escapeHtml(ws.definition + ' ' + ws.theology) + '</li></ul></div>';
     }
     if (s.commentaries && s.commentaries.length) {
-      html += '<div class="ms-section"><div class="ms-move-head"><h3>' + escapeHtml(L.commentaries) + '</h3><span class="ms-min-label">Study Desk</span></div>';
+      html += '<div class="ms-section"><div class="ms-move-head"><h3>' + escapeHtml(L.commentaries) + '</h3><span class="ms-min-label">' + escapeHtml(L.studyDesk || 'Study Desk') + '</span></div>';
       s.commentaries.forEach(function (c) {
         html += '<div class="ms-comm-item"><div class="ms-comm-head">' + escapeHtml(c.name) +
           ' <span class="muted-sm">[' + escapeHtml(c.badge) + ']</span></div>' +
@@ -1667,22 +1824,23 @@
       html += '</div>';
     }
     if (s.questions && s.questions.length) {
-      html += '<div class="ms-section"><div class="ms-move-head"><h3>' + escapeHtml(L.discussion) + '</h3><span class="ms-min-label">Small Group</span></div><ol>' +
+      html += '<div class="ms-section"><div class="ms-move-head"><h3>' + escapeHtml(L.discussion) + '</h3><span class="ms-min-label">' + escapeHtml(L.smallGroup || 'Small Group') + '</span></div><ol>' +
         s.questions.map(function (q) { return '<li>' + escapeHtml(q) + '</li>'; }).join('') + '</ol></div>';
     }
     if (s.prayer) {
-      html += '<div class="ms-section"><div class="ms-move-head"><h3>' + escapeHtml(L.closingPrayer) + '</h3><span class="ms-min-label">Benediction</span></div>' +
+      html += '<div class="ms-section"><div class="ms-move-head"><h3>' + escapeHtml(L.closingPrayer) + '</h3><span class="ms-min-label">' + escapeHtml(L.benediction || 'Benediction') + '</span></div>' +
         '<div class="ms-callout burgundy"><div style="font-style:italic;" class="editable" contenteditable="true" data-bind="prayer">' + escapeHtml(s.prayer) + '</div></div></div>';
     }
 
     html += '<div class="ms-section"><h3>' + escapeHtml(L.notes) + '</h3>' +
-      '<textarea id="sermonCustomNotes" class="ms-notes-box" rows="3" placeholder="Add personal stories, local announcements, or delivery cues (included in PDF download)...">' + escapeHtml(s.customNotes || '') + '</textarea></div>';
+      '<textarea id="sermonCustomNotes" class="ms-notes-box" rows="3" placeholder="' + escapeHtml(L.notesPlaceholder || 'Add personal stories, local announcements, or delivery cues (included in PDF download)...') + '">' + escapeHtml(s.customNotes || '') + '</textarea></div>';
 
     if (s.supportRefs && s.supportRefs.length) {
+      var rawRefs = (Array.isArray(s.supportRefsRaw) && s.supportRefsRaw.length === s.supportRefs.length) ? s.supportRefsRaw : s.supportRefs;
       html += '<div style="margin-top:18px;border-top:1px solid var(--border);padding-top:10px;">' +
-        '<div class="muted-sm" style="margin-bottom:6px;"><strong>Cross-References (tap to read):</strong></div>' +
-        s.supportRefs.map(function (r) {
-          return '<button type="button" class="ms-xref-pill" data-sermon-ref="' + escapeHtml(r) + '">' + escapeHtml(r) + ' &rarr;</button>';
+        '<div class="muted-sm" style="margin-bottom:6px;"><strong>' + escapeHtml(L.crossRefsLabel || 'Cross-References (tap to read):') + '</strong></div>' +
+        s.supportRefs.map(function (r, idx) {
+          return '<button type="button" class="ms-xref-pill" data-sermon-ref="' + escapeHtml(rawRefs[idx] || r) + '">' + escapeHtml(r) + ' &rarr;</button>';
         }).join('') + '</div>';
     }
 
@@ -2399,9 +2557,18 @@
         }
         translateBtn.disabled = true;
         translateBtn.textContent = 'Translating...';
-        toast('Translating sermon into ' + langInfo.name + '...');
-        window.SERMON_TRANSLATOR.translateSermon(base, targetCode, state.apiSettings, function (done, total) {
-          translateBtn.textContent = Math.round((done / total) * 100) + '%';
+        var directPromise = (targetCode === 'te')
+          ? resolveDirectTeluguVersesForSermon(base)
+          : Promise.resolve(null);
+        if (targetCode === 'te') {
+          toast('Loading verbatim Telugu Bible verses & translating sermon...');
+        } else {
+          toast('Translating sermon into ' + langInfo.name + '...');
+        }
+        directPromise.then(function (directVerses) {
+          return window.SERMON_TRANSLATOR.translateSermon(base, targetCode, state.apiSettings, function (done, total) {
+            translateBtn.textContent = Math.round((done / total) * 100) + '%';
+          }, directVerses);
         }).then(function (res) {
           currentSermon = res.sermon;
           renderSermonManuscript(currentSermon);
