@@ -486,25 +486,77 @@
     return clone;
   }
 
-  function callGeminiWithModel(model, prompt, apiKey) {
-    var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(apiKey);
+  function isRetiredGeminiModel(name) {
+    return /^gemini-(1\.0|1\.5|2\.0)-/i.test(String(name || '').trim());
+  }
+
+  function callGeminiOnce(model, prompt, apiKey, temperature) {
+    var cleanModel = String(model || '').replace(/^models\//, '').trim();
+    var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(cleanModel) + ':generateContent?key=' + encodeURIComponent(apiKey);
     return fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.55, responseMimeType: 'application/json' }
+        generationConfig: { temperature: typeof temperature === 'number' ? temperature : 0.55, responseMimeType: 'application/json' }
       })
     }).then(function (r) {
       if (!r.ok) {
-        var err = new Error('Gemini HTTP ' + r.status + ' (' + model + ')');
+        var err = new Error('Gemini HTTP ' + r.status + ' (' + cleanModel + ')');
         err.status = r.status;
         throw err;
       }
       return r.json();
     }).then(function (d) {
-      return d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts && d.candidates[0].content.parts[0] && d.candidates[0].content.parts[0].text;
+      var text = d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts && d.candidates[0].content.parts[0] && d.candidates[0].content.parts[0].text;
+      return { text: text, model: cleanModel };
     });
+  }
+
+  function discoverGeminiFlashModel(apiKey) {
+    var listUrl = 'https://generativelanguage.googleapis.com/v1beta/models?key=' + encodeURIComponent(apiKey);
+    return fetch(listUrl)
+      .then(function (r) { if (!r.ok) throw new Error('Gemini models list HTTP ' + r.status); return r.json(); })
+      .then(function (d) {
+        var models = (d && Array.isArray(d.models)) ? d.models : [];
+        var ok = models.filter(function (m) {
+          var methods = m.supportedGenerationMethods || [];
+          var id = String(m.name || '').replace(/^models\//, '');
+          return methods.indexOf('generateContent') !== -1 &&
+                 /^gemini-/i.test(id) &&
+                 !/embedding|imagen|veo|tts|audio|live|aqa|robotics|computer/i.test(id);
+        });
+        var flash = ok.filter(function (m) { return /flash/i.test(m.name) && !isRetiredGeminiModel(String(m.name).replace(/^models\//, '')); });
+        var chosen = (flash[0] || ok[0]);
+        if (!chosen) throw new Error('No compatible Gemini model found for this API key');
+        return String(chosen.name).replace(/^models\//, '');
+      });
+  }
+
+  function callGeminiJSON(prompt, apiKey, preferredModel, temperature) {
+    var pref = String(preferredModel || '').replace(/^models\//, '').trim();
+    var candidates = [];
+    if (pref && /gemini/i.test(pref) && !isRetiredGeminiModel(pref)) candidates.push(pref);
+    ['gemini-flash-latest', 'gemini-2.5-flash'].forEach(function (m) {
+      if (candidates.indexOf(m) === -1) candidates.push(m);
+    });
+
+    function tryIndex(i, lastErr) {
+      if (i >= candidates.length) {
+        // Dynamic model discovery fallback if all hardcoded names returned 404/400
+        return discoverGeminiFlashModel(apiKey).then(function (discovered) {
+          if (candidates.indexOf(discovered) !== -1) throw lastErr;
+          return callGeminiOnce(discovered, prompt, apiKey, temperature);
+        });
+      }
+      return callGeminiOnce(candidates[i], prompt, apiKey, temperature).catch(function (err) {
+        if (err && (err.status === 404 || err.status === 400)) {
+          return tryIndex(i + 1, err);
+        }
+        throw err;
+      });
+    }
+    return tryIndex(0, null);
   }
 
   function translateViaAI(sermon, langInfo, apiSettings, directVerses) {
@@ -529,13 +581,8 @@
 
     var req;
     if (isGemini) {
-      var primaryModel = (apiSettings.aiModel && /gemini/i.test(apiSettings.aiModel)) ? apiSettings.aiModel : 'gemini-2.5-flash';
-      var fallbackModel = primaryModel === 'gemini-2.5-flash' ? 'gemini-2.0-flash' : 'gemini-2.5-flash';
-      req = callGeminiWithModel(primaryModel, prompt, apiSettings.aiKey).catch(function (err) {
-        if (err && (err.status === 404 || err.status === 400)) {
-          return callGeminiWithModel(fallbackModel, prompt, apiSettings.aiKey);
-        }
-        throw err;
+      req = callGeminiJSON(prompt, apiSettings.aiKey, apiSettings.aiModel, 0.55).then(function (res) {
+        return res && res.text;
       });
     } else {
       req = fetch(endpoint, {
@@ -711,6 +758,7 @@
     getUiLabels: getUiLabels,
     convertBibleRefsToTelugu: convertBibleRefsToTelugu,
     polishNativeChurchTerms: polishNativeChurchTerms,
+    callGeminiJSON: callGeminiJSON,
     translateSermon: translateSermon
   };
 })(typeof window !== 'undefined' ? window : globalThis);

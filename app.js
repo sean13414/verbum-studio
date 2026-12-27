@@ -1639,19 +1639,24 @@
 
     var reqPromise;
     if (isGemini) {
-      var model = cfg.aiModel && /gemini/i.test(cfg.aiModel) ? cfg.aiModel : 'gemini-2.0-flash';
-      var gUrl = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(cfg.aiKey);
-      reqPromise = fetch(gUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: 'You are a careful biblical scholar and pastor. Return pure JSON only.\n\n' + prompt }] }],
-          generationConfig: { temperature: 0.7, responseMimeType: 'application/json' }
-        })
-      }).then(function (r) { if (!r.ok) throw new Error('Gemini HTTP ' + r.status); return r.json(); })
-        .then(function (data) {
-          return data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts && data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text;
-        });
+      var geminiPrompt = 'You are a careful biblical scholar and pastor. Return pure JSON only.\n\n' + prompt;
+      if (window.SERMON_TRANSLATOR && window.SERMON_TRANSLATOR.callGeminiJSON) {
+        reqPromise = window.SERMON_TRANSLATOR.callGeminiJSON(geminiPrompt, cfg.aiKey, cfg.aiModel, 0.7)
+          .then(function (res) { return res && res.text; });
+      } else {
+        var gUrl = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=' + encodeURIComponent(cfg.aiKey);
+        reqPromise = fetch(gUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: geminiPrompt }] }],
+            generationConfig: { temperature: 0.7, responseMimeType: 'application/json' }
+          })
+        }).then(function (r) { if (!r.ok) throw new Error('Gemini HTTP ' + r.status); return r.json(); })
+          .then(function (data) {
+            return data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts && data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text;
+          });
+      }
     } else {
       reqPromise = fetch(endpoint, {
         method: 'POST',
