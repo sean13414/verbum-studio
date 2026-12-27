@@ -169,6 +169,7 @@
             <button id="verseAddToSelBtn" class="btn-chip" type="button">+ Select</button>
             <button id="verseXrefBtn" class="btn-chip" type="button">Cross-Refs</button>
             <button id="verseNoteBtn" class="btn-chip" type="button">Add Note</button>
+            <button id="verseEditTeluguBtn" class="btn-chip hidden" type="button">Fix Verse</button>
             <button id="verseDraftBtn" class="btn-chip accent" type="button">Draft Sermon</button>
           </div>
 
@@ -492,9 +493,14 @@
       <div class="card install-mobile-card" id="teluguBibleCard">
         <div style="flex:1;min-width:220px;">
           <h3 style="margin:0 0 4px;font-family:var(--font-serif);font-size:1.12rem;">Telugu Bible (&#3108;&#3142;&#3122;&#3137;&#3095;&#3137; &#3116;&#3144;&#3116;&#3135;&#3122;&#3149;) &mdash; All 66 Books Built In</h3>
-          <p class="muted-sm" id="teluguBibleStatusText">Choose <strong>&#3108;&#3142;&#3122;&#3137;&#3095;&#3137; &mdash; IRV</strong>, <strong>Biblica Open</strong>, <strong>&#3114;&#3125;&#3135;&#3108;&#3149;&#3120; &#3116;&#3144;&#3116;&#3135;&#3122;&#3149; (Classic)</strong>, or <strong>Parallel: &#3108;&#3142;&#3122;&#3137;&#3095;&#3137; + KJV</strong> directly in the Bible Reader translation dropdown. Chapters auto-load via Free Use Bible API and cache offline in IndexedDB.</p>
+          <p class="muted-sm" id="teluguBibleStatusText">Choose <strong>&#3108;&#3142;&#3122;&#3137;&#3095;&#3137; &mdash; IRV</strong>, <strong>Biblica Open</strong>, <strong>&#3114;&#3125;&#3135;&#3108;&#3149;&#3120; &#3116;&#3144;&#3116;&#3135;&#3122;&#3149; (Classic)</strong>, or <strong>Parallel: &#3108;&#3142;&#3122;&#3137;&#3095;&#3137; + KJV</strong> directly in the Bible Reader translation dropdown. Tap any Telugu verse &rarr; <strong>Fix Verse</strong> to save local spelling corrections.</p>
+          <p class="muted-sm" id="teluguFixesCountText" style="margin:4px 0 0;"></p>
         </div>
-        <button id="openTeluguReaderBtn" class="btn-primary" type="button">Open Telugu Bible</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <button id="openTeluguReaderBtn" class="btn-primary" type="button">Open Telugu Bible</button>
+          <button id="exportTeluguFixesBtn" class="btn-secondary-sm" type="button">Export Fixes</button>
+          <label class="btn-secondary-sm" style="cursor:pointer;display:inline-flex;align-items:center;">Import Fixes<input id="importTeluguFixesInput" type="file" accept=".json,application/json" style="display:none;" /></label>
+        </div>
       </div>
 
       <div class="card install-mobile-card" id="fullKjvCard">
@@ -655,6 +661,27 @@
         <div>
           <button id="cancelNoteBtn" class="btn-secondary" type="button">Cancel</button>
           <button id="saveNoteBtn" class="btn-primary" type="button">Save Note</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: TELUGU VERSE FIX EDITOR -->
+  <div id="teluguFixModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="teluguFixModalTitle">
+    <div class="modal card">
+      <div class="panel-header">
+        <h3 id="teluguFixModalTitle">Fix Telugu Verse</h3>
+        <button id="closeTeluguFixModalBtn" class="icon-btn-sm" type="button">&times;</button>
+      </div>
+      <p id="teluguFixModalRef" class="muted-sm"></p>
+      <div id="teluguFixIrvRef" class="telugu-fix-refbox telugu-text hidden"></div>
+      <textarea id="teluguFixText" class="telugu-text" lang="te" rows="5" placeholder="Enter corrected Telugu verse text..."></textarea>
+      <p class="muted-sm" style="margin:6px 0 0;">Saved privately on this device (IndexedDB). Use <em>Import &rarr; Export Fixes</em> to back up.</p>
+      <div class="modal-actions">
+        <button id="revertTeluguFixBtn" class="btn-ghost danger" type="button">Revert to Original</button>
+        <div>
+          <button id="cancelTeluguFixBtn" class="btn-secondary" type="button">Cancel</button>
+          <button id="saveTeluguFixBtn" class="btn-primary" type="button">Save Fix</button>
         </div>
       </div>
     </div>

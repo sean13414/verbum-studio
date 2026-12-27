@@ -19,7 +19,7 @@
     notes: {},      // refKey -> { refLabel, text, updatedAt }
     savedSermons: [],
     onlineCache: {}, // chapterKey -> { bookId, book, chapter, translation, title, verses }
-    userImports: { full_kjv: {}, full_telugu: {}, full_comm_cache: {}, niv: {}, jfb: {}, matthewHenry: {}, macarthur: {}, expositors: {} },
+    userImports: { full_kjv: {}, full_telugu: {}, telugu_fixes: {}, full_comm_cache: {}, niv: {}, jfb: {}, matthewHenry: {}, macarthur: {}, expositors: {} },
     apiSettings: { apiBibleKey: '', apiBibleId: '', aiEndpoint: '', aiModel: 'gpt-4o-mini', aiKey: '' }
   };
 
@@ -147,6 +147,24 @@
     return false;
   }
 
+  function getTeluguVerseOverride(transId, refKey) {
+    var fixes = state.userImports && state.userImports.telugu_fixes;
+    var entry = fixes && fixes[transId + '|' + refKey];
+    if (!entry) return null;
+    if (typeof entry === 'string') return { text: entry };
+    return (typeof entry.text === 'string' && entry.text.trim()) ? entry : null;
+  }
+
+  function updateTeluguFixesStatus() {
+    var el = $('teluguFixesCountText');
+    if (!el) return;
+    var fixes = (state.userImports && state.userImports.telugu_fixes) || {};
+    var count = Object.keys(fixes).length;
+    el.textContent = count > 0
+      ? (count + ' saved local Telugu verse ' + (count === 1 ? 'fix' : 'fixes') + ' stored on this device.')
+      : 'No local Telugu verse fixes saved yet.';
+  }
+
   function getCachedTeluguChapter(transId, chKey) {
     var slot = state.userImports && state.userImports.full_telugu;
     return (slot && slot[transId + '|' + chKey]) || null;
@@ -185,6 +203,9 @@
         Promise.resolve(window.VERBUM_IDB ? window.VERBUM_IDB.setSlot('full_telugu', state.userImports.full_telugu) : true);
         delete pendingTeluguFetches[ck];
         if (state.currentBookId === meta.id && state.currentChapter === chNum) renderReader();
+        if (editingTeluguFix && editingTeluguFix.chKey === chKey && transId === 'tel_irv') {
+          renderTeluguFixIrvBox();
+        }
         if (userInitiated) toast('Loaded Telugu ' + meta.name + ' ' + chNum + ' (' + Object.keys(verses).length + ' verses)!');
       })
       .catch(function (err) {
@@ -199,6 +220,7 @@
   var currentSermon = null;
   var originalEnglishSermon = null;
   var editingNoteRef = null;
+  var editingTeluguFix = null;
   var selectMode = false;
   var sermonSelectedVerses = []; // [{ refKey, refLabel, bookId, book, chapter, chapterKey, verse, text }]
 
@@ -235,7 +257,7 @@
     });
     return window.VERBUM_IDB.getAllSlots().then(function (idbSlots) {
       var migrations = [];
-      ['full_kjv', 'full_telugu', 'full_comm_cache', 'niv', 'jfb', 'matthewHenry', 'macarthur', 'expositors'].forEach(function (slot) {
+      ['full_kjv', 'full_telugu', 'telugu_fixes', 'full_comm_cache', 'niv', 'jfb', 'matthewHenry', 'macarthur', 'expositors'].forEach(function (slot) {
         var existing = idbSlots[slot] || {};
         var legacy = legacyImports[slot] || {};
         if (hasLegacy && Object.keys(legacy).length > 0 && Object.keys(existing).length === 0) {
@@ -454,12 +476,18 @@
         notice.classList.remove('hidden');
         if (state.translation === 'TEL_WP') {
           var wpTruncCount = 0;
+          var wpEditedCount = 0;
           Object.keys(telData.verses || {}).forEach(function (vn) {
-            if (isTeluguWpTruncated(cleanTeluguText(telData.verses[vn]))) wpTruncCount++;
+            if (getTeluguVerseOverride(telMeta.id, chKey + ':' + vn)) {
+              wpEditedCount++;
+            } else if (isTeluguWpTruncated(cleanTeluguText(telData.verses[vn]))) {
+              wpTruncCount++;
+            }
           });
-          var truncNote = wpTruncCount > 0
-            ? ' &middot; <strong>' + wpTruncCount + ' incomplete</strong> in source (tap badge to compare IRV).'
-            : '.';
+          var extraParts = [];
+          if (wpEditedCount > 0) extraParts.push('<strong>' + wpEditedCount + ' edited</strong>');
+          if (wpTruncCount > 0) extraParts.push('<strong>' + wpTruncCount + ' incomplete</strong> in source (tap badge to compare IRV)');
+          var truncNote = extraParts.length ? (' &middot; ' + extraParts.join(' &middot; ')) : '';
           notice.innerHTML = '<span>Showing <strong>' + escapeHtml(telMeta.label) + '</strong> (' + Object.keys(telData.verses).length + ' verses, auto-cleaned' + truncNote + ')</span>' +
             '<button type="button" id="switchCleanIrvBtn" class="btn-chip accent">Switch to IRV (Clean)</button>';
           var swIrv = $('switchCleanIrvBtn');
@@ -546,9 +574,16 @@
 
     var kjvVerses = (chData && chData.verses) || {};
     var telVerses = {};
+    var telEditedMap = {};
     if (telData && telData.verses) {
       Object.keys(telData.verses).forEach(function (vn) {
-        telVerses[vn] = cleanTeluguText(telData.verses[vn]);
+        var ov = getTeluguVerseOverride(telMeta.id, chKey + ':' + vn);
+        if (ov) {
+          telVerses[vn] = ov.text;
+          telEditedMap[vn] = true;
+        } else {
+          telVerses[vn] = cleanTeluguText(telData.verses[vn]);
+        }
       });
     }
     var verseNums = Array.from(new Set(
@@ -568,8 +603,9 @@
         var cls = verseRowClass(rKey, v);
         var flags = verseFlagsHtml(rKey);
         var chk = selectMode ? '<span class="select-check" aria-hidden="true">&#10003;</span>' : '';
+        var edBadge = telEditedMap[v] ? '<span class="verse-edited-badge" title="Saved local fix">&#10003; edited</span>' : '';
         html += '<div class="verse-row' + cls + '" data-v="' + v + '"><div class="parallel-grid">' +
-          '<div class="telugu-text">' + chk + '<span class="verse-num">' + v + '</span>' + escapeHtml(telVerses[v] || '…') + flags + '</div>' +
+          '<div class="telugu-text">' + chk + '<span class="verse-num">' + v + '</span>' + escapeHtml(telVerses[v] || '…') + edBadge + flags + '</div>' +
           '<div style="color:var(--text-secondary)"><span class="verse-num">' + v + '</span>' + escapeHtml(kjvVerses[v] || '—') + '</div>' +
           '</div></div>';
       });
@@ -595,9 +631,10 @@
         var cls = verseRowClass(rKey, v);
         var flags = verseFlagsHtml(rKey);
         var chk = selectMode ? '<span class="select-check" aria-hidden="true">&#10003;</span>' : '';
+        var edBadgeSingle = (teluguMode && telEditedMap[v]) ? '<span class="verse-edited-badge" title="Saved local fix">&#10003; edited</span>' : '';
         var truncBadge = '';
         var compareBox = '';
-        if (state.translation === 'TEL_WP' && isTeluguWpTruncated(activeMap[v])) {
+        if (state.translation === 'TEL_WP' && !telEditedMap[v] && isTeluguWpTruncated(activeMap[v])) {
           var isExp = !!expandedTruncVerses[rKey];
           truncBadge = ' <button type="button" class="verse-trunc-badge" data-trunc-key="' + escapeHtml(rKey) + '" title="Truncated in upstream Wordproject source — tap to compare IRV 2019">' +
             (isExp ? 'Hide IRV' : '&#9888; Incomplete &middot; Compare IRV') + '</button>';
@@ -611,7 +648,7 @@
             }
           }
         }
-        html += '<div class="verse-row' + cls + '" data-v="' + v + '">' + chk + '<span class="verse-num">' + v + '</span>' + escapeHtml(activeMap[v]) + flags + truncBadge + compareBox + '</div>';
+        html += '<div class="verse-row' + cls + '" data-v="' + v + '">' + chk + '<span class="verse-num">' + v + '</span>' + escapeHtml(activeMap[v]) + edBadgeSingle + flags + truncBadge + compareBox + '</div>';
       });
     }
     if (chData && chData.note) {
@@ -673,8 +710,12 @@
       var text = '';
       if (isTeluguMode(state.translation)) {
         var tm = TELUGU_TRANSLATIONS[state.translation];
-        var td = getCachedTeluguChapter(tm.id, chKey);
-        if (td && td.verses && td.verses[vNum]) text = td.verses[vNum];
+        var ov = getTeluguVerseOverride(tm.id, refKey);
+        if (ov) text = ov.text;
+        else {
+          var td = getCachedTeluguChapter(tm.id, chKey);
+          if (td && td.verses && td.verses[vNum]) text = cleanTeluguText(td.verses[vNum]);
+        }
       }
       if (!text) text = window.SERMON_ENGINE.getVerseText(refKey, state.userImports, preferNiv);
       if (!text) {
@@ -756,6 +797,15 @@
     $('verseBookmarkBtn').textContent = isBm ? 'Bookmarked ★' : 'Bookmark';
     var addBtn = $('verseAddToSelBtn');
     if (addBtn) addBtn.textContent = isVerseInSelection(refKey) ? '✓ Selected' : '+ Select';
+    var editTelBtn = $('verseEditTeluguBtn');
+    if (editTelBtn) {
+      var inTel = isTeluguMode(state.translation);
+      editTelBtn.classList.toggle('hidden', !inTel);
+      if (inTel) {
+        var tm = TELUGU_TRANSLATIONS[state.translation];
+        editTelBtn.textContent = getTeluguVerseOverride(tm.id, refKey) ? 'Edit Fix' : 'Fix Verse';
+      }
+    }
     bar.classList.remove('hidden');
   }
 
@@ -1203,6 +1253,65 @@
   function closeNoteModal() {
     editingNoteRef = null;
     $('noteModal').classList.add('hidden');
+  }
+
+  /* ==================== TELUGU VERSE FIX MODAL ==================== */
+  function renderTeluguFixIrvBox() {
+    var box = $('teluguFixIrvRef');
+    if (!box || !editingTeluguFix) return;
+    if (editingTeluguFix.transId !== 'tel_wp') {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      return;
+    }
+    var irvData = getCachedTeluguChapter('tel_irv', editingTeluguFix.chKey);
+    var irvCk = 'tel_irv|' + editingTeluguFix.chKey;
+    if (irvData && irvData.verses && irvData.verses[editingTeluguFix.verse]) {
+      box.classList.remove('hidden');
+      box.innerHTML = '<strong>IRV 2019 reference:</strong> ' + escapeHtml(cleanTeluguText(irvData.verses[editingTeluguFix.verse]));
+    } else if (pendingTeluguFetches[irvCk]) {
+      box.classList.remove('hidden');
+      box.textContent = 'Loading IRV 2019 reference…';
+    } else if (failedTeluguFetches[irvCk]) {
+      box.classList.add('hidden');
+    } else {
+      box.classList.remove('hidden');
+      box.textContent = 'Loading IRV 2019 reference…';
+      var meta = getBookMeta(editingTeluguFix.bookId);
+      fetchTeluguChapterOnline('tel_irv', meta, editingTeluguFix.chapter, false);
+    }
+  }
+
+  function openTeluguFixModal(bookId, chNum, vNum) {
+    if (!isTeluguMode(state.translation)) return;
+    var telMeta = TELUGU_TRANSLATIONS[state.translation];
+    var chKey = bookId + ':' + chNum;
+    var refKey = chKey + ':' + vNum;
+    var telData = getCachedTeluguChapter(telMeta.id, chKey);
+    var ov = getTeluguVerseOverride(telMeta.id, refKey);
+    var currentText = ov
+      ? ov.text
+      : ((telData && telData.verses && telData.verses[vNum]) ? cleanTeluguText(telData.verses[vNum]) : '');
+    editingTeluguFix = {
+      transId: telMeta.id,
+      label: telMeta.label,
+      refKey: refKey,
+      chKey: chKey,
+      bookId: bookId,
+      chapter: chNum,
+      verse: String(vNum)
+    };
+    $('teluguFixModalRef').textContent = window.SERMON_ENGINE.formatRefLabel(refKey) + '  •  ' + telMeta.label;
+    $('teluguFixText').value = currentText;
+    $('revertTeluguFixBtn').style.visibility = ov ? 'visible' : 'hidden';
+    renderTeluguFixIrvBox();
+    $('teluguFixModal').classList.remove('hidden');
+    $('teluguFixText').focus();
+  }
+
+  function closeTeluguFixModal() {
+    editingTeluguFix = null;
+    $('teluguFixModal').classList.add('hidden');
   }
 
   /* ==================== CONCORDANCE TAB ==================== */
@@ -2116,6 +2225,13 @@
       if (!state.selectedVerse) return;
       openNoteModal(state.currentBookId + ':' + state.currentChapter + ':' + state.selectedVerse);
     });
+    var verseEditTelBtn = $('verseEditTeluguBtn');
+    if (verseEditTelBtn) {
+      verseEditTelBtn.addEventListener('click', function () {
+        if (!state.selectedVerse) return;
+        openTeluguFixModal(state.currentBookId, state.currentChapter, state.selectedVerse);
+      });
+    }
     $('verseDraftBtn').addEventListener('click', function () {
       if (!state.selectedVerse) return;
       var key = state.currentBookId + ':' + state.currentChapter + ':' + state.selectedVerse;
@@ -2164,6 +2280,102 @@
       closeNoteModal();
       toast('Note deleted.');
     });
+
+    // Telugu verse fix modal
+    if ($('closeTeluguFixModalBtn')) $('closeTeluguFixModalBtn').addEventListener('click', closeTeluguFixModal);
+    if ($('cancelTeluguFixBtn')) $('cancelTeluguFixBtn').addEventListener('click', closeTeluguFixModal);
+    if ($('saveTeluguFixBtn')) {
+      $('saveTeluguFixBtn').addEventListener('click', function () {
+        if (!editingTeluguFix) return;
+        var txt = $('teluguFixText').value.replace(/\s+/g, ' ').trim();
+        if (!state.userImports.telugu_fixes) state.userImports.telugu_fixes = {};
+        var key = editingTeluguFix.transId + '|' + editingTeluguFix.refKey;
+        if (!txt) {
+          delete state.userImports.telugu_fixes[key];
+          toast('Fix cleared (reverted to original).');
+        } else {
+          state.userImports.telugu_fixes[key] = {
+            text: txt,
+            updatedAt: new Date().toISOString()
+          };
+          toast('Telugu verse fix saved locally!');
+        }
+        Promise.resolve(window.VERBUM_IDB ? window.VERBUM_IDB.setSlot('telugu_fixes', state.userImports.telugu_fixes) : true);
+        updateTeluguFixesStatus();
+        renderReader();
+        closeTeluguFixModal();
+      });
+    }
+    if ($('revertTeluguFixBtn')) {
+      $('revertTeluguFixBtn').addEventListener('click', function () {
+        if (!editingTeluguFix) return;
+        var key = editingTeluguFix.transId + '|' + editingTeluguFix.refKey;
+        if (state.userImports.telugu_fixes) delete state.userImports.telugu_fixes[key];
+        Promise.resolve(window.VERBUM_IDB ? window.VERBUM_IDB.setSlot('telugu_fixes', state.userImports.telugu_fixes || {}) : true);
+        updateTeluguFixesStatus();
+        renderReader();
+        closeTeluguFixModal();
+        toast('Reverted to original verse.');
+      });
+    }
+    if ($('exportTeluguFixesBtn')) {
+      $('exportTeluguFixesBtn').addEventListener('click', function () {
+        var fixes = (state.userImports && state.userImports.telugu_fixes) || {};
+        var count = Object.keys(fixes).length;
+        if (!count) { toast('No Telugu verse fixes saved yet.'); return; }
+        var payload = JSON.stringify({
+          format: 'verbum-telugu-fixes-v1',
+          exportedAt: new Date().toISOString(),
+          fixes: fixes
+        }, null, 2);
+        var blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = 'verbum-telugu-fixes.json';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        toast('Exported ' + count + ' Telugu verse fixes.');
+      });
+    }
+    if ($('importTeluguFixesInput')) {
+      $('importTeluguFixesInput').addEventListener('change', function (e) {
+        var file = e.target.files && e.target.files[0];
+        if (!file) return;
+        var reader = new FileReader();
+        reader.onload = function () {
+          try {
+            var parsed = JSON.parse(String(reader.result || '{}'));
+            var src = (parsed && typeof parsed.fixes === 'object' && parsed.fixes) ? parsed.fixes : parsed;
+            if (!src || typeof src !== 'object' || Array.isArray(src)) throw new Error('Invalid JSON structure');
+            if (!state.userImports.telugu_fixes) state.userImports.telugu_fixes = {};
+            var added = 0;
+            Object.keys(src).forEach(function (k) {
+              var v = src[k];
+              if (k.indexOf('|') === -1 || k.indexOf(':') === -1) return;
+              if (typeof v === 'string' && v.trim()) {
+                state.userImports.telugu_fixes[k] = { text: v.trim(), updatedAt: new Date().toISOString() };
+                added++;
+              } else if (v && typeof v === 'object' && typeof v.text === 'string' && v.text.trim()) {
+                state.userImports.telugu_fixes[k] = { text: v.text.trim(), updatedAt: v.updatedAt || new Date().toISOString() };
+                added++;
+              }
+            });
+            if (!added) throw new Error('No valid verse fixes found');
+            Promise.resolve(window.VERBUM_IDB ? window.VERBUM_IDB.setSlot('telugu_fixes', state.userImports.telugu_fixes) : true);
+            updateTeluguFixesStatus();
+            renderReader();
+            toast('Imported ' + added + ' Telugu verse fixes!');
+          } catch (err) {
+            toast('Import failed: ' + err.message);
+          }
+          e.target.value = '';
+        };
+        reader.readAsText(file);
+      });
+    }
 
     // Concordance
     $('concSearchBtn').addEventListener('click', renderConcordance);
@@ -2415,5 +2627,6 @@
     renderReader();
     renderCommentary();
     renderSourcesSettings();
+    updateTeluguFixesStatus();
   });
 })();
