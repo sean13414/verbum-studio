@@ -19,13 +19,74 @@
     notes: {},      // refKey -> { refLabel, text, updatedAt }
     savedSermons: [],
     onlineCache: {}, // chapterKey -> { bookId, book, chapter, translation, title, verses }
-    userImports: { full_kjv: {}, full_comm_cache: {}, niv: {}, jfb: {}, matthewHenry: {}, macarthur: {}, expositors: {} },
+    userImports: { full_kjv: {}, full_telugu: {}, full_comm_cache: {}, niv: {}, jfb: {}, matthewHenry: {}, macarthur: {}, expositors: {} },
     apiSettings: { apiBibleKey: '', apiBibleId: '', aiEndpoint: '', aiModel: 'gpt-4o-mini', aiKey: '' }
   };
 
   var pendingFetches = {};
   var failedFetches = {};
+  var pendingTeluguFetches = {};
+  var failedTeluguFetches = {};
   var idbHydrated = false;
+
+  var TELUGU_TRANSLATIONS = {
+    TEL_IRV: { id: 'tel_irv', label: 'IRV తెలుగు (2019)' },
+    TEL_OTSA: { id: 'tel_otsa', label: 'Biblica Open తెలుగు' },
+    TEL_WP: { id: 'tel_wp', label: 'పవిత్ర బైబిల్ (Classic)' },
+    PARALLEL_TE: { id: 'tel_irv', label: 'IRV తెలుగు (2019)' }
+  };
+
+  function isTeluguMode(trans) {
+    return trans === 'TEL_IRV' || trans === 'TEL_OTSA' || trans === 'TEL_WP' || trans === 'PARALLEL_TE';
+  }
+
+  function getCachedTeluguChapter(transId, chKey) {
+    var slot = state.userImports && state.userImports.full_telugu;
+    return (slot && slot[transId + '|' + chKey]) || null;
+  }
+
+  function fetchTeluguChapterOnline(transId, meta, chNum, userInitiated) {
+    var chKey = meta.id + ':' + chNum;
+    var ck = transId + '|' + chKey;
+    if (pendingTeluguFetches[ck]) return;
+    pendingTeluguFetches[ck] = true;
+    delete failedTeluguFetches[ck];
+    var usfm = toUsfmCode(meta.id);
+    var url = 'https://bible.helloao.org/api/' + encodeURIComponent(transId) + '/' + encodeURIComponent(usfm) + '/' + chNum + '.json';
+    if (userInitiated) toast('Loading Telugu chapter: ' + meta.name + ' ' + chNum + '...');
+    fetch(url)
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (data) {
+        var ch = data && data.chapter;
+        var verses = {};
+        ((ch && ch.content) || []).forEach(function (item) {
+          if (!item || item.type !== 'verse' || !item.number) return;
+          var parts = Array.isArray(item.content) ? item.content : [item.content];
+          var txt = parts.map(function (p) {
+            if (typeof p === 'string') return p;
+            if (p && typeof p === 'object' && p.text) return p.text;
+            return '';
+          }).join(' ').replace(/\s+/g, ' ').trim();
+          if (txt) verses[String(item.number)] = txt;
+        });
+        if (!Object.keys(verses).length) throw new Error('No verses returned');
+        if (!state.userImports.full_telugu) state.userImports.full_telugu = {};
+        state.userImports.full_telugu[ck] = {
+          bookName: (data.book && data.book.name) || meta.name,
+          verses: verses
+        };
+        Promise.resolve(window.VERBUM_IDB ? window.VERBUM_IDB.setSlot('full_telugu', state.userImports.full_telugu) : true);
+        delete pendingTeluguFetches[ck];
+        if (state.currentBookId === meta.id && state.currentChapter === chNum) renderReader();
+        if (userInitiated) toast('Loaded Telugu ' + meta.name + ' ' + chNum + ' (' + Object.keys(verses).length + ' verses)!');
+      })
+      .catch(function (err) {
+        delete pendingTeluguFetches[ck];
+        failedTeluguFetches[ck] = err.message || 'Unavailable';
+        if (state.currentBookId === meta.id && state.currentChapter === chNum) renderReader();
+        if (userInitiated) toast('Could not load Telugu chapter: ' + err.message);
+      });
+  }
 
   var state = loadState();
   var currentSermon = null;
@@ -67,7 +128,7 @@
     });
     return window.VERBUM_IDB.getAllSlots().then(function (idbSlots) {
       var migrations = [];
-      ['full_kjv', 'full_comm_cache', 'niv', 'jfb', 'matthewHenry', 'macarthur', 'expositors'].forEach(function (slot) {
+      ['full_kjv', 'full_telugu', 'full_comm_cache', 'niv', 'jfb', 'matthewHenry', 'macarthur', 'expositors'].forEach(function (slot) {
         var existing = idbSlots[slot] || {};
         var legacy = legacyImports[slot] || {};
         if (hasLegacy && Object.keys(legacy).length > 0 && Object.keys(existing).length === 0) {
@@ -263,15 +324,43 @@
     var bgUrl = 'https://www.biblegateway.com/passage/?search=' + encodeURIComponent(meta.name + ' ' + state.currentChapter) + '&version=NIV';
     var nivVerses = getImportedNivVerses(chKey);
     var chData = getChapterData(chKey);
-    var isOnlineFull = !!(chData && (chData.isComplete || state.onlineCache[chKey] === chData));
+    var teluguMode = isTeluguMode(state.translation);
+    var telMeta = teluguMode ? TELUGU_TRANSLATIONS[state.translation] : null;
+    var telCacheKey = telMeta ? (telMeta.id + '|' + chKey) : null;
+    var telData = telMeta ? getCachedTeluguChapter(telMeta.id, chKey) : null;
+    var isOnlineFull = teluguMode
+      ? !!telData
+      : !!(chData && (chData.isComplete || state.onlineCache[chKey] === chData));
     var loadBtn = $('loadFullChapterBtn');
     if (loadBtn) {
-      loadBtn.textContent = isOnlineFull ? 'Full ✓' : (pendingFetches[chKey] ? 'Loading...' : 'Full Chapter');
-      loadBtn.disabled = isOnlineFull || !!pendingFetches[chKey];
+      loadBtn.textContent = isOnlineFull ? 'Full ✓' : ((pendingFetches[chKey] || (telCacheKey && pendingTeluguFetches[telCacheKey])) ? 'Loading...' : 'Full Chapter');
+      loadBtn.disabled = isOnlineFull || !!pendingFetches[chKey] || !!(telCacheKey && pendingTeluguFetches[telCacheKey]);
       loadBtn.style.opacity = isOnlineFull ? '0.6' : '1';
     }
 
-    if (state.translation === 'NIV' || state.translation === 'PARALLEL') {
+    if (telData && telData.bookName && teluguMode) {
+      $('readerBookHeading').textContent = telData.bookName + ' ' + state.currentChapter + (state.translation === 'PARALLEL_TE' ? ' (' + meta.name + ')' : '');
+    }
+
+    if (teluguMode) {
+      if (telData) {
+        notice.classList.remove('hidden');
+        notice.innerHTML = '<span>Showing <strong>' + escapeHtml(telMeta.label) + '</strong> (' + Object.keys(telData.verses).length + ' verses, cached offline).</span>' +
+          '<span class="muted-sm">Use A+ / A- at top for big print.</span>';
+      } else if (telCacheKey && pendingTeluguFetches[telCacheKey]) {
+        notice.classList.remove('hidden');
+        notice.innerHTML = '<span>Loading <strong>' + escapeHtml(telMeta.label) + '</strong> for ' + escapeHtml(meta.name + ' ' + state.currentChapter) + '…</span>';
+      } else {
+        notice.classList.remove('hidden');
+        notice.innerHTML = '<span>Tap to load <strong>' + escapeHtml(telMeta.label) + '</strong>' + (failedTeluguFetches[telCacheKey] ? ' (' + escapeHtml(failedTeluguFetches[telCacheKey]) + ')' : '') + '.</span>' +
+          '<button type="button" id="inlineLoadTelBtn" class="btn-chip accent">Load Telugu Chapter</button>';
+        var ilt = $('inlineLoadTelBtn');
+        if (ilt) ilt.addEventListener('click', function () { fetchTeluguChapterOnline(telMeta.id, meta, state.currentChapter, true); });
+      }
+      if (idbHydrated && !telData && !pendingTeluguFetches[telCacheKey] && !failedTeluguFetches[telCacheKey]) {
+        fetchTeluguChapterOnline(telMeta.id, meta, state.currentChapter, false);
+      }
+    } else if (state.translation === 'NIV' || state.translation === 'PARALLEL') {
       notice.classList.remove('hidden');
       if (nivVerses) {
         notice.innerHTML = '<span>Showing your <strong>locally imported NIV text</strong> for ' + escapeHtml(meta.name + ' ' + state.currentChapter) + '.</span>' +
@@ -305,7 +394,18 @@
     }
 
     var body = $('readerBody');
-    if (!chData && !nivVerses) {
+    body.classList.toggle('telugu-mode', teluguMode && state.translation !== 'PARALLEL_TE');
+    if (teluguMode && !telData && state.translation !== 'PARALLEL_TE') {
+      body.innerHTML = '<div class="empty-chapter-state">' +
+        '<h3>' + escapeHtml(meta.name + ' ' + state.currentChapter) + ' — తెలుగు బైబిల్</h3>' +
+        '<p>Fetching <em>' + escapeHtml(telMeta.label) + '</em> from Free Use Bible API and saving it offline inside IndexedDB.</p>' +
+        '<button id="fetchTelEmptyBtn" class="btn-primary" type="button">Load Telugu Chapter</button></div>';
+      var ftb = $('fetchTelEmptyBtn');
+      if (ftb) ftb.addEventListener('click', function () { fetchTeluguChapterOnline(telMeta.id, meta, state.currentChapter, true); });
+      $('verseActionBar').classList.add('hidden');
+      return;
+    }
+    if (!chData && !nivVerses && !telData) {
       body.innerHTML = '<div class="empty-chapter-state">' +
         '<h3>' + escapeHtml(meta.name + ' ' + state.currentChapter) + ' is not in the offline sample pack</h3>' +
         '<p>Theme: <em>' + escapeHtml(meta.theme) + '</em>.<br/>Fetch the full Public Domain chapter online (KJV/WEB) or read NIV on BibleGateway.</p>' +
@@ -320,14 +420,30 @@
     }
 
     var kjvVerses = (chData && chData.verses) || {};
-    var verseNums = Array.from(new Set(Object.keys(kjvVerses).concat(nivVerses ? Object.keys(nivVerses) : [])))
-      .sort(function (a, b) { return Number(a) - Number(b); });
+    var telVerses = (telData && telData.verses) || {};
+    var verseNums = Array.from(new Set(
+      Object.keys(kjvVerses)
+        .concat(nivVerses ? Object.keys(nivVerses) : [])
+        .concat(Object.keys(telVerses))
+    )).sort(function (a, b) { return Number(a) - Number(b); });
 
     var html = '';
-    if (chData && chData.title) {
+    if (chData && chData.title && !teluguMode) {
       html += '<div class="chapter-subtitle">' + escapeHtml(chData.title) + '</div>';
     }
-    if (state.translation === 'PARALLEL') {
+    if (state.translation === 'PARALLEL_TE') {
+      html += '<div class="parallel-grid"><div class="parallel-col-label telugu-text">' + escapeHtml(telMeta.label) + '</div><div class="parallel-col-label">KJV (English)</div></div>';
+      verseNums.forEach(function (v) {
+        var rKey = chKey + ':' + v;
+        var cls = verseRowClass(rKey, v);
+        var flags = verseFlagsHtml(rKey);
+        var chk = selectMode ? '<span class="select-check" aria-hidden="true">&#10003;</span>' : '';
+        html += '<div class="verse-row' + cls + '" data-v="' + v + '"><div class="parallel-grid">' +
+          '<div class="telugu-text">' + chk + '<span class="verse-num">' + v + '</span>' + escapeHtml(telVerses[v] || '…') + flags + '</div>' +
+          '<div style="color:var(--text-secondary)"><span class="verse-num">' + v + '</span>' + escapeHtml(kjvVerses[v] || '—') + '</div>' +
+          '</div></div>';
+      });
+    } else if (state.translation === 'PARALLEL') {
       html += '<div class="parallel-grid"><div class="parallel-col-label">KJV (Public Domain)</div><div class="parallel-col-label">' + (nivVerses ? 'NIV (Your Licensed Import)' : 'NIV Slot (Not Imported)') + '</div></div>';
       verseNums.forEach(function (v) {
         var rKey = chKey + ':' + v;
@@ -340,7 +456,7 @@
           '</div></div>';
       });
     } else {
-      var activeMap = (state.translation === 'NIV' && nivVerses) ? nivVerses : kjvVerses;
+      var activeMap = teluguMode ? telVerses : ((state.translation === 'NIV' && nivVerses) ? nivVerses : kjvVerses);
       verseNums.forEach(function (v) {
         if (!activeMap[v]) return;
         var rKey = chKey + ':' + v;
@@ -395,7 +511,13 @@
       sermonSelectedVerses.splice(idx, 1);
     } else {
       var preferNiv = state.translation === 'NIV' || state.translation === 'PARALLEL';
-      var text = window.SERMON_ENGINE.getVerseText(refKey, state.userImports, preferNiv);
+      var text = '';
+      if (isTeluguMode(state.translation)) {
+        var tm = TELUGU_TRANSLATIONS[state.translation];
+        var td = getCachedTeluguChapter(tm.id, chKey);
+        if (td && td.verses && td.verses[vNum]) text = td.verses[vNum];
+      }
+      if (!text) text = window.SERMON_ENGINE.getVerseText(refKey, state.userImports, preferNiv);
       if (!text) {
         var ch = getChapterData(chKey);
         text = (ch && ch.verses && ch.verses[vNum]) || '';
@@ -1758,6 +1880,16 @@
         toast('Bible API settings saved locally.');
       });
     }
+    var openTeluguBtn = $('openTeluguReaderBtn');
+    if (openTeluguBtn) {
+      openTeluguBtn.addEventListener('click', function () {
+        state.translation = 'TEL_IRV';
+        saveState();
+        switchTab('study');
+        renderReader();
+        toast('Switched to Telugu Bible (IRV 2019) — use A+ for big print!');
+      });
+    }
     var dlFullKjvBtn = $('downloadFullKjvBtn');
     if (dlFullKjvBtn) {
       dlFullKjvBtn.addEventListener('click', downloadFullKjvOffline);
@@ -1766,7 +1898,11 @@
     if (loadFullBtn) {
       loadFullBtn.addEventListener('click', function () {
         var meta = getBookMeta(state.currentBookId);
-        fetchChapterOnline(meta, state.currentChapter, true);
+        if (isTeluguMode(state.translation)) {
+          fetchTeluguChapterOnline(TELUGU_TRANSLATIONS[state.translation].id, meta, state.currentChapter, true);
+        } else {
+          fetchChapterOnline(meta, state.currentChapter, true);
+        }
       });
     }
     $('draftFromChapterBtn').addEventListener('click', function () {
