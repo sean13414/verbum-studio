@@ -545,11 +545,12 @@
           <label class="field-label" for="apiBibleIdInput">Bible ID (e.g. NIV ID from your account)</label>
           <input id="apiBibleIdInput" type="text" placeholder="Optional Bible ID" />
 
-          <h4 class="mini-head" style="margin-top:16px;">Optional AI Sermon Enhancement (OpenAI-Compatible)</h4>
-          <label class="field-label" for="aiEndpointInput">Endpoint URL</label>
-          <input id="aiEndpointInput" type="text" placeholder="https://api.openai.com/v1/chat/completions" />
+          <h4 class="mini-head" style="margin-top:16px;">Optional AI Sermon Enhancement (Gemini or OpenAI)</h4>
+          <p class="muted-sm" style="margin-bottom:6px;">Paste a <strong>Google Gemini API key</strong> (leave Endpoint blank) or any OpenAI-compatible URL for bespoke AI-written sermon manuscripts.</p>
+          <label class="field-label" for="aiEndpointInput">Endpoint URL (optional for Gemini)</label>
+          <input id="aiEndpointInput" type="text" placeholder="Leave blank for Gemini, or https://api.openai.com/v1/chat/completions" />
           <label class="field-label" for="aiModelInput">Model Name</label>
-          <input id="aiModelInput" type="text" placeholder="gpt-4o-mini" />
+          <input id="aiModelInput" type="text" placeholder="gemini-2.0-flash or gpt-4o-mini" />
           <label class="field-label" for="aiKeyInput">API Key</label>
           <input id="aiKeyInput" type="password" placeholder="Optional key (stored locally only)" />
 

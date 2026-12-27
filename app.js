@@ -866,32 +866,59 @@
 
   function handleEnhanceWithAI() {
     var cfg = state.apiSettings;
-    if (!cfg.aiKey || !cfg.aiEndpoint) {
-      toast('Configure your AI Endpoint & Key in Sources & Import first.');
+    if (!cfg.aiKey) {
+      toast('Configure your Gemini or OpenAI API key in Sources & Import first.');
       return;
     }
     var topic = $('sermonQueryInput').value.trim() || 'Grace';
-    var prompt = 'Draft a rich, biblically faithful ' + $('sermonStyleSelect').value +
+    var verseCtx = (currentSermon && currentSermon.scriptureText) ? (' Primary text (' + currentSermon.primaryRefLabel + '): "' + currentSermon.scriptureText.slice(0, 700) + '"') : '';
+    var prompt = 'Draft a rich, biblically faithful, pastoral ' + $('sermonStyleSelect').value +
       ' sermon manuscript on "' + topic + '" for ' + $('sermonAudienceSelect').value +
-      ' in a ' + $('sermonToneSelect').value + ' tone. Return valid JSON ONLY with keys: ' +
-      'title, subtitle, bigIdea, introduction, points (array of {title, refLabel, exposition, application}), illustration, conclusion, questions (array of strings), prayer.';
-    toast('Requesting AI sermon draft...');
-    fetch(cfg.aiEndpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg.aiKey },
-      body: JSON.stringify({
-        model: cfg.aiModel || 'gpt-4o-mini',
-        messages: [
-          { role: 'system', content: 'You are a careful biblical scholar and pastor. Return pure JSON only.' },
-          { role: 'user', content: prompt }
-        ],
-        temperature: 0.7
-      })
-    })
-      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-      .then(function (data) {
-        var text = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-        var clean = text.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+      ' in a ' + $('sermonToneSelect').value + ' tone.' + verseCtx +
+      ' Every point must provide original, deep exegetical exposition grounded in the actual verses—never generic repeated sentences. ' +
+      'Return valid JSON ONLY with keys: title, subtitle, bigIdea, introduction, points (array of {title, refLabel, exposition, application}), illustration, conclusion, questions (array of strings), prayer.';
+
+    var endpoint = (cfg.aiEndpoint || '').trim();
+    var isGemini = !endpoint || /generativelanguage\.googleapis\.com/i.test(endpoint) || /^gemini/i.test(cfg.aiModel || '');
+    toast(isGemini ? 'Drafting bespoke sermon with Gemini...' : 'Drafting bespoke sermon with AI...');
+
+    var reqPromise;
+    if (isGemini) {
+      var model = cfg.aiModel && /gemini/i.test(cfg.aiModel) ? cfg.aiModel : 'gemini-2.0-flash';
+      var gUrl = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(cfg.aiKey);
+      reqPromise = fetch(gUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: 'You are a careful biblical scholar and pastor. Return pure JSON only.\n\n' + prompt }] }],
+          generationConfig: { temperature: 0.7, responseMimeType: 'application/json' }
+        })
+      }).then(function (r) { if (!r.ok) throw new Error('Gemini HTTP ' + r.status); return r.json(); })
+        .then(function (data) {
+          return data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts && data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text;
+        });
+    } else {
+      reqPromise = fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg.aiKey },
+        body: JSON.stringify({
+          model: cfg.aiModel || 'gpt-4o-mini',
+          messages: [
+            { role: 'system', content: 'You are a careful biblical scholar and pastor. Return pure JSON only.' },
+            { role: 'user', content: prompt }
+          ],
+          temperature: 0.7
+        })
+      }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(function (data) {
+          return data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+        });
+    }
+
+    reqPromise
+      .then(function (text) {
+        if (!text) throw new Error('Empty AI response');
+        var clean = String(text).replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
         var ai = JSON.parse(clean);
         if (!currentSermon) handleGenerateSermon();
         Object.assign(currentSermon, {
@@ -915,39 +942,103 @@
 
   function renderSermonManuscript(s) {
     var el = $('sermonManuscript');
-    var html = '<div class="ms-banner">' +
-      '<div class="ms-kicker">' + escapeHtml(s.style + ' Sermon Manuscript  •  ' + (s.series || '')) + '</div>' +
+    var transTag = String(s.translation || 'KJV').indexOf('NIV') !== -1 ? 'NIV' : 'KJV';
+    var pacing = s.pacing || { totalMinutes: 30, introMin: 4, pointMin: 7, conclusionMin: 5, tableRows: [] };
+
+    var html = '<div class="ms-banner model-banner">' +
+      '<div class="ms-kicker">' + escapeHtml(pacing.totalMinutes + '-MINUTE ' + String(s.style || 'SERMON').toUpperCase() + ' OUTLINE') + '</div>' +
       '<h1 class="ms-title editable" contenteditable="true" data-bind="title">' + escapeHtml(s.title) + '</h1>' +
-      '<p class="ms-subtitle editable" contenteditable="true" data-bind="subtitle">' + escapeHtml(s.subtitle) + '</p>' +
-      '</div>';
+      '<p class="ms-inline-meta"><strong>Primary Text:</strong> ' + escapeHtml(s.primaryRefLabel + ' (' + transTag + ')') +
+      (s.supportRefs && s.supportRefs.length ? ' <span class="ms-sep">|</span> <strong>Supporting:</strong> ' + escapeHtml(s.supportRefs.slice(0, 4).join('; ')) : '') +
+      '</p></div>';
 
-    html += '<div class="ms-meta-grid">' +
-      '<div><strong>Primary Text</strong>' + escapeHtml(s.primaryRefLabel) + '</div>' +
-      '<div><strong>Audience &amp; Length</strong>' + escapeHtml(s.audience + ' (' + s.lengthLabel + ')') + '</div>' +
-      '<div><strong>Preacher &amp; Date</strong>' + escapeHtml(s.preacher + ' — ' + s.date) + '</div>' +
-      '</div>';
-
-    html += '<div class="ms-callout"><div class="ms-callout-label">Central Big Idea / Thesis</div>' +
-      '<div class="editable" contenteditable="true" data-bind="bigIdea">' + escapeHtml(s.bigIdea) + '</div></div>';
-
-    if (s.scriptureText) {
-      html += '<div class="ms-callout burgundy"><div class="ms-callout-label">Scripture Reading — ' + escapeHtml(s.primaryRefLabel + ' (' + s.translation + ')') + '</div>' +
-        '<div style="font-style:italic;">“' + escapeHtml(s.scriptureText) + '”</div></div>';
+    // Pacing Overview Table
+    if (pacing.tableRows && pacing.tableRows.length) {
+      html += '<div class="ms-table-wrap"><table class="ms-pacing-table"><thead><tr>' +
+        '<th>Movement</th><th>Scripture Focus</th><th>Pacing</th></tr></thead><tbody>' +
+        pacing.tableRows.map(function (r) {
+          return '<tr><td>' + escapeHtml(r.movement) + '</td><td class="ms-pt-script">' + escapeHtml(r.scripture) +
+            '</td><td class="ms-pt-min">' + escapeHtml(r.pacing) + '</td></tr>';
+        }).join('') +
+        '</tbody></table></div>';
     }
 
-    html += '<div class="ms-section"><h3>Introduction</h3>' +
-      '<p class="editable" contenteditable="true" data-bind="introduction">' + escapeHtml(s.introduction) + '</p></div>';
+    // Primary Reading Callout
+    if (s.scriptureText) {
+      html += '<div class="ms-callout burgundy"><div class="ms-callout-label">PRIMARY READING &mdash; ' +
+        escapeHtml(s.primaryRefLabel + ' (' + transTag + ')') + '</div>' +
+        '<div style="font-style:italic;">' + escapeHtml(s.scriptureText) + '</div></div>';
+    }
 
+    // Introduction
+    html += '<div class="ms-section"><div class="ms-move-head">' +
+      '<h3>' + escapeHtml(s.introTitle || 'Introduction: Opening the Text') + '</h3>' +
+      '<span class="ms-min-label">' + escapeHtml(pacing.introMin + ' Minutes') + '</span></div>' +
+      '<p><strong>Big Idea:</strong> <span class="editable" contenteditable="true" data-bind="bigIdea">' + escapeHtml(s.bigIdea) + '</span></p>' +
+      (s.introBullets && s.introBullets.length
+        ? '<ul class="ms-model-bullets">' + s.introBullets.map(function (b) {
+            return '<li><strong>' + escapeHtml(b.label) + ':</strong> ' + escapeHtml(b.text) + '</li>';
+          }).join('') + '</ul>'
+        : '<p class="editable" contenteditable="true" data-bind="introduction">' + escapeHtml(s.introduction) + '</p>') +
+      '</div>';
+
+    // Numbered Sermon Movements
+    (s.points || []).forEach(function (p, i) {
+      var cleanTitle = String(p.title || ('Point ' + (i + 1))).replace(/^\d+\.\s*/, '');
+      html += '<div class="ms-section"><div class="ms-move-head">' +
+        '<h3>' + (i + 1) + '. <span class="editable" contenteditable="true" data-pt-idx="' + i + '" data-pt-field="title">' + escapeHtml(cleanTitle) + '</span></h3>' +
+        '<span class="ms-min-label">' + escapeHtml((p.minutes || pacing.pointMin || 7) + ' Minutes') + '</span></div>';
+
+      if (p.verseText || p.supportVerseText) {
+        html += '<div class="ms-quote-stack">';
+        if (p.verseText) {
+          html += '<div class="ms-quote-ref">' + escapeHtml((p.refLabel || '') + ' (' + transTag + ')') + '</div>' +
+            '<div class="ms-quote-txt">&ldquo;' + escapeHtml(p.verseText) + '&rdquo;</div>';
+        }
+        if (p.supportVerseText && p.supportRefLabel) {
+          html += '<div class="ms-quote-ref" style="margin-top:6px;">' + escapeHtml(p.supportRefLabel + ' (' + transTag + ')') + '</div>' +
+            '<div class="ms-quote-txt">&ldquo;' + escapeHtml(p.supportVerseText) + '&rdquo;</div>';
+        }
+        html += '</div>';
+      }
+
+      if (p.bullets && p.bullets.length) {
+        html += '<ul class="ms-model-bullets">' + p.bullets.map(function (b) {
+          return '<li><strong>' + escapeHtml(b.label) + ':</strong> ' + escapeHtml(b.text) + '</li>';
+        }).join('') + '</ul>';
+      } else {
+        html += '<p class="editable" contenteditable="true" data-pt-idx="' + i + '" data-pt-field="exposition">' + escapeHtml(p.exposition) + '</p>';
+        if (p.application) html += '<div class="ms-point-app"><strong>Application:</strong> ' + escapeHtml(p.application) + '</div>';
+      }
+      html += '</div>';
+    });
+
+    // Conclusion
+    html += '<div class="ms-section"><div class="ms-move-head">' +
+      '<h3>' + escapeHtml(s.conclusionTitle || 'Conclusion: Our Response') + '</h3>' +
+      '<span class="ms-min-label">' + escapeHtml(pacing.conclusionMin + ' Minutes') + '</span></div>';
+    if (s.conclusionVerseText && s.conclusionRefLabel) {
+      html += '<div class="ms-quote-stack"><div class="ms-quote-ref">' + escapeHtml(s.conclusionRefLabel + ' (' + transTag + ')') + '</div>' +
+        '<div class="ms-quote-txt">&ldquo;' + escapeHtml(s.conclusionVerseText) + '&rdquo;</div></div>';
+    }
+    html += (s.conclusionBullets && s.conclusionBullets.length
+      ? '<ul class="ms-model-bullets">' + s.conclusionBullets.map(function (b) {
+          return '<li><strong>' + escapeHtml(b.label) + ':</strong> ' + escapeHtml(b.text) + '</li>';
+        }).join('') + '</ul>'
+      : '<p class="editable" contenteditable="true" data-bind="conclusion">' + escapeHtml(s.conclusion) + '</p>') + '</div>';
+
+    // Optional Study Appendix
+    if (s.illustration) {
+      html += '<div class="ms-section"><div class="ms-move-head"><h3>Sermon Illustration</h3><span class="ms-min-label">Optional</span></div>' +
+        '<div class="ms-callout"><div class="editable" contenteditable="true" data-bind="illustration" style="font-style:italic;">' + escapeHtml(s.illustration) + '</div></div></div>';
+    }
     if (s.wordStudy) {
       var ws = s.wordStudy;
-      html += '<div class="ms-section"><h3>Concordance Word Study: ' + escapeHtml(ws.english) + ' (' + escapeHtml(ws.strongs) + ')</h3>' +
-        '<div class="ms-callout"><div class="ms-callout-label">' + escapeHtml(ws.lang + ' • ' + ws.term + '  ' + ws.original + '  •  Pronounced: ' + ws.pron) + '</div>' +
-        '<div><strong>Definition:</strong> ' + escapeHtml(ws.definition) + '</div>' +
-        '<div style="margin-top:5px;"><strong>Theology:</strong> ' + escapeHtml(ws.theology) + '</div></div></div>';
+      html += '<div class="ms-section"><div class="ms-move-head"><h3>Word Study: ' + escapeHtml(ws.english) + ' (' + escapeHtml(ws.strongs) + ')</h3><span class="ms-min-label">' + escapeHtml(ws.lang) + '</span></div>' +
+        '<ul class="ms-model-bullets"><li><strong>' + escapeHtml(ws.term + ' ' + ws.original + ' (' + ws.pron + ')') + ':</strong> ' + escapeHtml(ws.definition + ' ' + ws.theology) + '</li></ul></div>';
     }
-
     if (s.commentaries && s.commentaries.length) {
-      html += '<div class="ms-section"><h3>Commentary Perspectives</h3>';
+      html += '<div class="ms-section"><div class="ms-move-head"><h3>Commentary Perspectives</h3><span class="ms-min-label">Study Desk</span></div>';
       s.commentaries.forEach(function (c) {
         html += '<div class="ms-comm-item"><div class="ms-comm-head">' + escapeHtml(c.name) +
           ' <span class="muted-sm">[' + escapeHtml(c.badge) + ']</span></div>' +
@@ -955,35 +1046,13 @@
       });
       html += '</div>';
     }
-
-    html += '<div class="ms-section"><h3>Main Sermon Points</h3>';
-    (s.points || []).forEach(function (p, i) {
-      html += '<div class="ms-point">' +
-        '<h4>' + (i + 1) + '. <span class="editable" contenteditable="true" data-pt-idx="' + i + '" data-pt-field="title">' + escapeHtml(p.title) + '</span></h4>' +
-        (p.refLabel ? '<div class="ms-point-ref">' + escapeHtml(p.refLabel) + (p.verseText ? ' — “' + escapeHtml(p.verseText) + '”' : '') + '</div>' : '') +
-        '<p class="editable" contenteditable="true" data-pt-idx="' + i + '" data-pt-field="exposition">' + escapeHtml(p.exposition) + '</p>' +
-        (p.application ? '<div class="ms-point-app"><strong>Application:</strong> <span class="editable" contenteditable="true" data-pt-idx="' + i + '" data-pt-field="application">' + escapeHtml(p.application) + '</span></div>' : '') +
-        '</div>';
-    });
-    html += '</div>';
-
-    if (s.illustration) {
-      html += '<div class="ms-section"><h3>Sermon Illustration</h3>' +
-        '<div class="ms-callout burgundy"><div class="editable" contenteditable="true" data-bind="illustration">' + escapeHtml(s.illustration) + '</div></div></div>';
-    }
-
-    html += '<div class="ms-section"><h3>Conclusion &amp; Action Steps</h3>' +
-      '<p class="editable" contenteditable="true" data-bind="conclusion">' + escapeHtml(s.conclusion) + '</p>' +
-      '<ul>' + (s.actionSteps || []).map(function (a) { return '<li>' + escapeHtml(a) + '</li>'; }).join('') + '</ul></div>';
-
     if (s.questions && s.questions.length) {
-      html += '<div class="ms-section"><h3>Small Group Discussion Questions</h3><ol>' +
+      html += '<div class="ms-section"><div class="ms-move-head"><h3>Discussion Questions</h3><span class="ms-min-label">Small Group</span></div><ol>' +
         s.questions.map(function (q) { return '<li>' + escapeHtml(q) + '</li>'; }).join('') + '</ol></div>';
     }
-
     if (s.prayer) {
-      html += '<div class="ms-section"><h3>Closing Prayer</h3>' +
-        '<div class="ms-callout"><div style="font-style:italic;" class="editable" contenteditable="true" data-bind="prayer">' + escapeHtml(s.prayer) + '</div></div></div>';
+      html += '<div class="ms-section"><div class="ms-move-head"><h3>Closing Prayer</h3><span class="ms-min-label">Benediction</span></div>' +
+        '<div class="ms-callout burgundy"><div style="font-style:italic;" class="editable" contenteditable="true" data-bind="prayer">' + escapeHtml(s.prayer) + '</div></div></div>';
     }
 
     html += '<div class="ms-section"><h3>Additional Preacher Notes</h3>' +
@@ -1173,7 +1242,7 @@
     $('aiModelInput').value = state.apiSettings.aiModel || 'gpt-4o-mini';
     $('aiKeyInput').value = state.apiSettings.aiKey || '';
 
-    var aiReady = !!(state.apiSettings.aiKey && state.apiSettings.aiEndpoint);
+    var aiReady = !!state.apiSettings.aiKey;
     $('generateWithAIBtn').classList.toggle('hidden', !aiReady);
     $('engineModeBadge').textContent = aiReady ? 'Offline + AI Ready' : 'Offline Engine';
   }

@@ -316,19 +316,21 @@
     return out;
   }
 
+  function splitSentencesSafe(text) {
+    var raw = String(text || '').trim();
+    if (!raw) return [];
+    var protectedTxt = raw.replace(/\b(c|v|vv|ch|chs|cf|st|dr|mr|e\.g|i\.e|gen|exo|psa|pro|rom|cor|eph|php|phil|col|heb|jas|rev)\./gi, '$1__DOT__');
+    return (protectedTxt.match(/[^.!?]+[.!?]+(?:\s|$)|[^.!?]+$/g) || [protectedTxt])
+      .map(function (s) { return s.replace(/__DOT__/g, '.').trim(); })
+      .filter(Boolean);
+  }
+
   function firstSentence(text) {
-    var s = String(text || '').trim();
-    if (!s) return '';
-    // Avoid splitting on biblical abbreviations like "v.", "vv.", "ch.", "cf.", "e.g."
-    var m = s.match(/^(.{25,}?[.!?])(?:\s+|$)/);
-    if (!m) return s;
-    var candidate = m[1];
-    if (/(?:\b(?:v|vv|ch|chs|cf|e\.g|i\.e|st|dr|mr|gen|exo|psa|rom|cor|eph|php|col|heb|jas|rev)\.)\s*$/i.test(candidate)) {
-      var rest = s.slice(candidate.length).trim();
-      var m2 = rest.match(/^(.+?[.!?])(?:\s+|$)/);
-      return m2 ? (candidate + ' ' + m2[1]) : s;
-    }
-    return candidate;
+    var parts = splitSentencesSafe(text);
+    if (!parts.length) return '';
+    // For Big Idea, prefer a declarative sentence over a rhetorical opener ending in '?'
+    var decl = parts.find(function (s) { return s.slice(-1) !== '?' && s.length >= 25; });
+    return decl || parts[0];
   }
 
   /* Extract a distinct real commentary sentence for a specific chapter/point */
@@ -375,6 +377,224 @@
     return global.getCrossReferences(refKey).slice(0, limit || 6).map(function (x) { return formatRefLabel(x.refKey); });
   }
 
+  /* Rich Theological Motif Analyzer — actually reads the verse wording so
+   * uncurated chapters (like Romans 6:5-6) produce distinct, preachable exposition
+   * instead of repeating the same generic sentence!
+   */
+  var THEOLOGY_MOTIFS = [
+    {
+      id: 'crucified_sin',
+      pattern: /\b(crucif|old self|old man|slaves? to sin|body of sin|bondage|no longer be slaves)\b/i,
+      heading: 'Broken Power of Sin: Crucified with Christ',
+      exposition: 'Notice the decisive break declared here: sin does not merely get patched up or managed—the old self was crucified with Christ so sin loses its legal ownership and mastery over the believer. What once acted as a cruel master has been dethroned at the cross.',
+      application: 'Name one recurring temptation where sin still speaks like your master, and answer it with the gospel reality stated in this verse today.',
+      refs: ['Galatians 5:1', 'Romans 8:1', '2 Corinthians 5:17']
+    },
+    {
+      id: 'united_resurrection',
+      pattern: /\b(united|planted together|likeness of his death|resurrection|raised with|new life|live with him)\b/i,
+      heading: 'Union with Christ in Death & Resurrection',
+      exposition: 'Here is the miracle of union with Christ: faith joins the believer personally to both the death and the resurrection of Jesus. Because Christ died to sin and rose victorious, His resurrection life becomes the active power shaping our present identity and future hope.',
+      application: 'Pause and ask: am I approaching this week trying to generate strength on my own, or resting in the resurrection life Christ already shares with me?',
+      refs: ['Colossians 3:1', '2 Corinthians 5:17', 'Ephesians 2:5']
+    },
+    {
+      id: 'grace_gift',
+      pattern: /\b(grace|free gift|unmerited|rich in mercy|favour|favor)\b/i,
+      heading: 'Grounded in God’s Generous Grace',
+      exposition: 'Grace reverses human score-keeping: God gives freely what human effort could never buy. Rather than weakening moral resolve, grace anchors obedience in deep, thankful love rather than anxious fear.',
+      application: 'Receive God’s kindness without trying to earn it back—then extend unearned gentleness to someone around you.',
+      refs: ['Ephesians 2:8', '2 Corinthians 12:9', 'John 1:16']
+    },
+    {
+      id: 'justify_righteous',
+      pattern: /\b(justif|righteousness|righteous|condemnation|impute|reconcil)\b/i,
+      heading: 'Declared Righteous Through Christ',
+      exposition: 'Scripture uses courtroom certainty here: through faith in Christ’s finished work, guilty sinners are declared righteous and reconciled to God—replacing shame and trembling with settled standing before the Father.',
+      application: 'Silence accusing self-condemnation by anchoring your identity in what Christ accomplished rather than yesterday’s failure.',
+      refs: ['Romans 5:1', 'Romans 8:1', '2 Corinthians 5:21']
+    },
+    {
+      id: 'faith_trust',
+      pattern: /\b(faith|believe|trust|confident|rely)\b/i,
+      heading: 'Stepping Forward in Trusting Faith',
+      exposition: 'Biblical faith is never wishful blindness—it is trusting God’s proven character enough to act when the full road is still hidden. God honors dependent confidence far above self-reliant control.',
+      application: 'Hand one outcome you have been gripping tightly over to God in prayer and take the next faithful step.',
+      refs: ['Hebrews 11:1', 'Proverbs 3:5', '2 Corinthians 5:7']
+    },
+    {
+      id: 'love_compassion',
+      pattern: /\b(love|loved|charity|compassion|kindness|tender)\b/i,
+      heading: 'Rooted in Costly Covenant Love',
+      exposition: 'God defines love by self-giving action rather than fleeting feeling. When His covenant love captures the heart, it reshapes how we treat family, church, strangers, and even difficult enemies.',
+      application: 'Practice one unhurried, sacrificial act of kindness today without expecting recognition or payback.',
+      refs: ['1 John 4:19', '1 Corinthians 13:4', 'John 3:16']
+    },
+    {
+      id: 'forgive_mercy',
+      pattern: /\b(forgiv|mercy|mercies|pardon|transgress|iniquit|confess)\b/i,
+      heading: 'Cleansed & Freed by Forgiving Mercy',
+      exposition: 'God never minimizes the weight of sin; instead, He answers real guilt with greater mercy paid in full at the cross. Receiving His pardon softens bitterness and opens the door to genuine reconciliation.',
+      application: 'Confess honestly what weighs on your conscience and ask God for strength to release one lingering grudge.',
+      refs: ['Ephesians 4:32', 'Psalm 103:12', '1 John 1:9']
+    },
+    {
+      id: 'peace_rest',
+      pattern: /\b(peace|rest|still|calm|quiet|comfort)\b/i,
+      heading: 'Entering Christ’s Deep Peace & Rest',
+      exposition: 'Unlike fragile worldly calm that collapses when storms arrive, biblical peace (shalom) flows from reconciliation with God and guards the heart even inside demanding circumstances.',
+      application: 'Set aside ten unhurried minutes today to lay down anxious rumination and sit quietly in God’s presence.',
+      refs: ['John 14:27', 'Philippians 4:7', 'Psalm 46:10']
+    },
+    {
+      id: 'fear_courage',
+      pattern: /\b(fear|afraid|dismayed|courage|tremble|terror|anxious)\b/i,
+      heading: 'Courage Rooted in God’s Presence',
+      exposition: 'Whenever Scripture says “do not fear,” it never tells believers to pretend danger is small—it reminds them that God Himself stands closer and stronger than every threat in front of them.',
+      application: 'Replace one looping “what if” anxiety with a direct promise from God’s Word spoken aloud in prayer.',
+      refs: ['Isaiah 41:10', 'Joshua 1:9', '2 Timothy 1:7']
+    },
+    {
+      id: 'spirit_power',
+      pattern: /\b(spirit|holy ghost|power|strength|strengthen|weakness)\b/i,
+      heading: 'Empowered by the Spirit of God',
+      exposition: 'Christian transformation is never self-help powered by sheer willpower. The indwelling Spirit equips believers with strength precisely at the point where human stamina runs out.',
+      application: 'Invite the Holy Spirit directly into one moment today where you normally react on autopilot.',
+      refs: ['Acts 1:8', 'Galatians 5:22', '2 Corinthians 12:9']
+    },
+    {
+      id: 'hope_glory',
+      pattern: /\b(hope|glory|eternal|inheritance|new heaven|tears|forever|for ever)\b/i,
+      heading: 'Anchored in Eternal Hope',
+      exposition: 'Biblical hope is confident expectation grounded in God’s promise—not optimism about circumstances. Fixing our eyes on the glory ahead keeps present hardship in honest, resilient perspective.',
+      application: 'Let God’s promised future re-frame one discouraging disappointment you are carrying right now.',
+      refs: ['Romans 8:18', 'Revelation 21:4', 'Lamentations 3:22']
+    },
+    {
+      id: 'prayer_seek',
+      pattern: /\b(pray|prayer|call upon|seek me|ask of|supplicat|cry unto)\b/i,
+      heading: 'Drawing Near Through Honest Prayer',
+      exposition: 'Prayer invites us out of lonely self-sufficiency into face-to-face conversation with a Father who listens attentively and responds with wisdom, peace, and timely help.',
+      application: 'Bring one unspoken burden honestly to God right now before turning to any distraction.',
+      refs: ['Philippians 4:6', 'Matthew 6:9', 'Romans 8:26']
+    },
+    {
+      id: 'blood_death_cross',
+      pattern: /\b(blood|cross|suffer|die|died|death|buried|ransom|lamb)\b/i,
+      heading: 'The Cost & Victory of the Cross',
+      exposition: 'Death and sacrifice are never the tragic ending in the gospel—they are the exact doorway through which Christ conquered sin, absorbed judgment, and purchased everlasting life for His people.',
+      application: 'Pause in gratitude for the price Christ paid rather than rushing past the cross to easy advice.',
+      refs: ['Isaiah 53:5', 'Romans 5:8', 'John 10:11']
+    },
+    {
+      id: 'obey_walk_command',
+      pattern: /\b(obey|obedience|command|walk in|follow me|keep my|doers)\b/i,
+      heading: 'Living Faith Expressed in Obedience',
+      exposition: 'Scripture joins truth and action inseparably. Knowing what God says reaches its intended beauty only when gratitude translates into daily walking, speech, and faithfulness.',
+      application: 'Write one simple “This week I will…” step directly aligned with this verse.',
+      refs: ['James 1:22', 'John 15:5', 'Micah 6:8']
+    },
+    {
+      id: 'light_truth_word',
+      pattern: /\b(light|darkness|truth|word|scripture|lamp|wisdom|understanding)\b/i,
+      heading: 'Illuminated by God’s Truth',
+      exposition: 'Where confusion and shadow cloud judgment, God’s Word shines like a steady lamp—exposing falsehood gently and lighting the very next faithful step.',
+      application: 'Test one assumption or cultural message this week directly against Scripture.',
+      refs: ['Psalm 119:105', 'John 1:4', '2 Timothy 3:16']
+    },
+    {
+      id: 'humble_serve',
+      pattern: /\b(humble|humility|meek|lowly|pride|haughty|servant|serve)\b/i,
+      heading: 'The Kingdom Way of Humility',
+      exposition: 'In contrast to self-promotion, Christ’s kingdom elevates quiet service and lowliness of heart. Grace naturally pools in open, humble spirits rather than proud ones.',
+      application: 'Do one unseen act of service today without mentioning it to anyone.',
+      refs: ['Philippians 2:3', '1 Peter 5:6', 'Proverbs 16:18']
+    },
+    {
+      id: 'bless_promise',
+      pattern: /\b(bless|blessed|blessing|promise|covenant|heir)\b/i,
+      heading: 'Covenant Promise & Shared Blessing',
+      exposition: 'Every promise of God rests on His unchanging faithfulness rather than human merit—and God blesses His people specifically so His goodness overflows to the world around them.',
+      application: 'Thank God for one specific blessing today and pass encouragement intentionally to someone else.',
+      refs: ['Genesis 12:2', 'Ephesians 2:10', 'Psalm 23:6']
+    },
+    {
+      id: 'trial_endure',
+      pattern: /\b(trial|tribulation|afflict|temptation|patience|endur|persevere|sorrow|weary)\b/i,
+      heading: 'God’s Sustaining Purpose in Hardship',
+      exposition: 'Scripture never asks believers to pretend pain feels good; instead, it promises that God stays near inside trials and forges resilient endurance, depth, and hope.',
+      application: 'Invite trusted Christian community into your struggle rather than carrying it in isolation.',
+      refs: ['Romans 5:3', 'James 1:2', 'Romans 8:28']
+    },
+    {
+      id: 'joy_praise',
+      pattern: /\b(joy|rejoice|glad|praise|sing|thanksgiv|thankful)\b/i,
+      heading: 'Joy Anchored in Who God Is',
+      exposition: 'Biblical joy runs deeper than pleasant weather. Because God remains faithful and present, gratitude and praise become resilient acts of trust even on ordinary or heavy days.',
+      application: 'Name three concrete evidences of God’s faithfulness before going to sleep tonight.',
+      refs: ['Philippians 4:4', 'Psalm 103:1', 'Lamentations 3:23']
+    },
+    {
+      id: 'baptism_new',
+      pattern: /\b(baptis|baptiz|new creation|born again|newness of life|washed|clean heart)\b/i,
+      heading: 'Stepping Into Newness of Life',
+      exposition: 'Images of baptism, washing, and new birth celebrate total renewal: the old chapter closes decisively in Christ, and believers rise to walk in brand-new identity and purpose.',
+      application: 'Live out of your new identity in Christ rather than rehearsing old labels He has already erased.',
+      refs: ['2 Corinthians 5:17', 'Psalm 51:10', 'John 3:3']
+    },
+    {
+      id: 'law_sin_freedom',
+      pattern: /\b(law|sin|freedom|free|liberty|set free|debt|transgress)\b/i,
+      heading: 'Freedom Beyond Condemnation',
+      exposition: 'Where human rules expose our inability, the gospel announces real liberation: Christ fulfills righteousness in our place and sets believers free to love God from the heart.',
+      application: 'Reflect on where guilt still tries to drive you—and let joyful gratitude take the wheel instead.',
+      refs: ['Galatians 5:1', 'John 8:36', 'Romans 8:1']
+    }
+  ];
+
+  function cleanQuote(txt) {
+    return String(txt || '').replace(/--+/g, '—').replace(/\s+/g, ' ').trim();
+  }
+
+  function analyzeVerseTheology(verseText, rangeLabel, meta, usedMotifs, usedRefs) {
+    var txt = cleanQuote(verseText);
+    var matched = [];
+    THEOLOGY_MOTIFS.forEach(function (m) {
+      if (m.pattern.test(txt)) matched.push(m);
+    });
+    // Prefer a motif not yet used in an earlier sermon point
+    var chosen = matched.find(function (m) { return !usedMotifs[m.id]; }) || matched[0] || null;
+    if (chosen) {
+      usedMotifs[chosen.id] = true;
+      var extraRef = chosen.refs.filter(function (r) { return r !== rangeLabel && !usedRefs[r]; }).slice(0, 2);
+      extraRef.forEach(function (r) { usedRefs[r] = true; });
+      return {
+        heading: chosen.heading + ' (' + rangeLabel + ')',
+        exposition: chosen.exposition + (extraRef.length ? ' Compare directly with ' + extraRef.join(' and ') + '.' : ''),
+        application: chosen.application,
+        refs: extraRef
+      };
+    }
+    // Clean, truly distinct fallback quoting a concrete clause from the actual verse itself
+    var clauses = txt.split(/[;:.?!—]+/).map(function (c) { return c.trim(); }).filter(function (c) { return c.length >= 18; });
+    var focus = clauses[0] ? ('“' + clauses[0].slice(0, 95) + (clauses[0].length > 95 ? '…' : '') + '”') : rangeLabel;
+    var hasQuestion = /\?/.test(txt);
+    var hasPromise = /\b(will|shall|gives?|promised?|never|always)\b/i.test(txt);
+    return {
+      heading: (hasQuestion ? 'A Piercing Question' : (hasPromise ? 'A Sure Promise to Hold' : 'Calling the Heart to Truth')) + ' (' + rangeLabel + ')',
+      exposition: 'Pay close attention to the weight of ' + focus + ' in ' + rangeLabel + '. ' +
+        (hasQuestion
+          ? 'Scripture pauses to press this question home so we examine what truly governs our trust and loyalty.'
+          : hasPromise
+            ? 'The guarantee here rests squarely on God’s faithful character—calling listeners away from anxiety into steady confidence.'
+            : 'Read in the flow of ' + meta.name + ', these words reshape how we see God, ourselves, and the daily choices ahead.'),
+      application: hasQuestion
+        ? 'Sit with the question in ' + rangeLabel + ' honestly for five quiet minutes and journal your sincere answer.'
+        : 'Take the phrase ' + focus + ' into your week and pray it back to God in a moment of real need.',
+      refs: []
+    };
+  }
+
   /* ==================== MODE 1: PASSAGE-BASED EXPOSITORY SERMON ==================== */
   function buildPassageSermon(parsed, options) {
     var meta = parsed.meta;
@@ -384,56 +604,50 @@
     var style = options.style || 'Expository';
     var lengthKey = options.length || 'standard';
     var audience = options.audience || 'General Congregation';
-    var tone = options.tone || 'Warm & Pastoral';
 
     var mapInfo = getChapterVersesMap(chKey, userImports, preferNiv);
     var vNums = Object.keys(mapInfo.verses).map(Number).sort(function (a, b) { return a - b; });
     var reading = getVerseRangeText(chKey, parsed.vStart, parsed.vEnd, userImports, preferNiv);
+    reading.text = cleanQuote(reading.text);
     var primaryRefKey = chKey + ':' + (parsed.vStart || vNums[0] || 1);
     var primaryRefLabel = meta.name + ' ' + parsed.chapter + (parsed.vStart ? ':' + parsed.vStart + (parsed.vEnd && parsed.vEnd !== parsed.vStart ? '-' + parsed.vEnd : '') : '');
     var chTitle = ((global.SCRIPTURE_CORPUS || {})[chKey] || {}).title || meta.theme;
     var comm = (global.COMMENTARIES || {})[chKey] || {};
     var fullChapterText = Object.values(mapInfo.verses).join(' ').toLowerCase();
-    var lexicon = findMatchingLexicon(chTitle, fullChapterText, null);
+    var lexicon = findMatchingLexicon(chTitle + ' ' + reading.text, fullChapterText, null);
 
-    // Split verses into 2–4 genuine exegetical movements
     var targetPts = lengthKey === 'devotional' ? 2 : (lengthKey === 'deep' ? 4 : 3);
     var slicePool = parsed.vStart ? reading.verseNums : vNums;
     var chunkSize = Math.max(1, Math.ceil(slicePool.length / targetPts));
     var movements = [];
-    var movementTitles = [
-      'Setting the Scene: The Call & Context',
-      'The Heart of the Passage: God’s Truth Revealed',
-      'Responding in Faith: What This Demands Today',
-      'Echoes Across Scripture: Christ-Centered Fulfillment'
-    ];
     var usedNotes = {};
+    var usedMotifs = {};
+    var usedRefs = {};
+
     for (var i = 0; i < targetPts && i * chunkSize < slicePool.length; i++) {
       var group = slicePool.slice(i * chunkSize, (i + 1) * chunkSize);
       var firstV = group[0];
       var lastV = group[group.length - 1];
       var rangeLabel = meta.name + ' ' + parsed.chapter + ':' + firstV + (lastV !== firstV ? '-' + lastV : '');
-      var quote = group.slice(0, 2).map(function (n) { return mapInfo.verses[n]; }).join(' ');
+      var quote = cleanQuote(group.slice(0, 2).map(function (n) { return mapInfo.verses[n]; }).join(' '));
       var cNote = commentarySnippetForPoint(chKey, firstV, usedNotes);
-      var xrefs = global.getCrossReferences ? global.getCrossReferences(chKey + ':' + firstV).slice(0, 2).map(function (x) { return formatRefLabel(x.refKey); }) : [];
+      var motif = analyzeVerseTheology(quote, rangeLabel, meta, usedMotifs, usedRefs);
+      var curatedXrefs = global.getCrossReferences
+        ? global.getCrossReferences(chKey + ':' + firstV).slice(0, 2).map(function (x) { return formatRefLabel(x.refKey); })
+        : [];
+      var extraXrefs = curatedXrefs.length ? curatedXrefs : motif.refs;
 
-      var expo = (cNote ? cNote + ' ' : '') +
-        'Notice the progression inside ' + rangeLabel + ' within the broader message of ' + meta.name + ' (“' + meta.theme + '”). ' +
-        (xrefs.length ? 'Compare this alongside ' + xrefs.join(' and ') + ' to see how Scripture reinforces this truth across the canon.' : '');
-
-      var app = i === 0
-        ? 'Pause and read ' + rangeLabel + ' aloud slowly. Ask: what does God reveal here about His character before asking anything of me?'
-        : i === 1
-          ? 'Identify the central promise or command in ' + rangeLabel + ' and place one current worry or decision directly under its authority.'
-          : 'Turn ' + rangeLabel + ' into one concrete habit of obedience, mercy, or prayer with someone in your life this week.';
+      var expo = cNote
+        ? (cNote + ' ' + (extraXrefs.length ? 'Compare alongside ' + extraXrefs.join(' and ') + '.' : ''))
+        : motif.exposition;
 
       movements.push({
-        title: (i === 0 && comm.jfb) ? 'The Text Unfolds (' + meta.name + ' ' + parsed.chapter + ':' + firstV + (lastV !== firstV ? '-' + lastV : '') + ')' : (movementTitles[i] || ('Movement ' + (i + 1))),
+        title: cNote ? ('The Text Unfolds (' + rangeLabel + ')') : motif.heading,
         refKey: chKey + ':' + firstV,
         refLabel: rangeLabel,
         verseText: quote.slice(0, 320),
         exposition: expo.trim(),
-        application: app
+        application: motif.application
       });
     }
 
@@ -450,14 +664,22 @@
 
     var bigIdea = (comm.matthewHenry && comm.matthewHenry.overview)
       ? firstSentence(comm.matthewHenry.overview)
-      : ('In ' + primaryRefLabel + ', ' + meta.name + ' reveals how God’s faithfulness (“' + meta.theme + '”) calls His people to wholehearted trust and obedient response.');
+      : (movements[0] && movements[0].exposition
+          ? firstSentence(movements[0].exposition)
+          : ('In ' + primaryRefLabel + ', ' + meta.name + ' illuminates God’s truth (“' + meta.theme + '”) and calls believers into lived faith.'));
 
-    var intro = 'In ' + meta.name + ' (' + meta.category + ', ' + meta.author + ', ' + meta.date + '), the overarching message centers on "' + meta.theme + '." ' +
-      ((comm.expositors && comm.expositors.overview) ? comm.expositors.overview + ' ' : '') +
-      'As we open ' + primaryRefLabel + ' together for this ' + style.toLowerCase() + ' study with ' + audience.toLowerCase() + ', one truth steadies our hearts: ' + bigIdea;
+    var expOverview = (comm.expositors && comm.expositors.overview)
+      ? comm.expositors.overview.replace(/^Original\s+[a-z\s]+synthesis:\s*/i, '').trim()
+      : '';
+    var intro = 'Opening ' + primaryRefLabel + ' in ' + meta.name + ' (' + meta.category + ', ' + meta.author + ', ' + meta.date + ') brings us straight into the book’s central message: “' + meta.theme + '.” ' +
+      (expOverview ? expOverview + ' ' : '') +
+      'For this ' + style.toLowerCase() + ' study with ' + audience.toLowerCase() + ', notice the core conviction rising from the text: ' + bigIdea;
 
     var supportRefs = gatherCrossRefs(primaryRefKey, 6);
-    if (!supportRefs.length) supportRefs = ['Romans 8:28', 'Psalm 23:1', 'Proverbs 3:5', 'John 14:27'];
+    if (!supportRefs.length) {
+      var motifRefs = Object.keys(usedRefs);
+      supportRefs = motifRefs.length ? motifRefs.slice(0, 6) : ['Romans 8:1', 'Galatians 5:1', '2 Corinthians 5:17', 'Colossians 3:1'];
+    }
 
     return {
       primaryRefKey: primaryRefKey,
@@ -489,8 +711,120 @@
     };
   }
 
+  /* Attach model-style pacing schedule, titled pulpit bullets & paired supporting verses
+   * matching the user's "30-Minute Sermon Outline" format (Introduction -> 1, 2, 3 -> Conclusion).
+   */
+  function enrichWithModelFormat(sermon, lengthKey, userImports, preferNiv) {
+    var pts = sermon.points || [];
+    var nPts = pts.length || 3;
+    var schedule = lengthKey === 'devotional'
+      ? { total: 10, intro: 2, pt: Math.max(2, Math.floor(6 / nPts)), concl: 2 }
+      : lengthKey === 'deep'
+        ? { total: 45, intro: 5, pt: Math.max(6, Math.floor(35 / nPts)), concl: 5 }
+        : { total: 30, intro: 4, pt: nPts === 2 ? 10 : 7, concl: 5 };
+    // Make sure sum matches displayed total cleanly
+    var sumPts = schedule.pt * nPts;
+    schedule.total = schedule.intro + sumPts + schedule.concl;
+
+    var supportKeys = [];
+    if (global.getCrossReferences && sermon.primaryRefKey) {
+      supportKeys = global.getCrossReferences(sermon.primaryRefKey).map(function (x) { return x.refKey; });
+    }
+
+    var usedSup = {};
+    pts.forEach(function (pt, idx) {
+      pt.minutes = schedule.pt;
+      // Pair a distinct supporting verse with real text
+      var pairKey = supportKeys.find(function (rk) { return !usedSup[rk] && rk !== pt.refKey; });
+      if (pairKey) {
+        usedSup[pairKey] = true;
+        var pTxt = getVerseText(pairKey, userImports, preferNiv);
+        if (pTxt) {
+          pt.supportRefKey = pairKey;
+          pt.supportRefLabel = formatRefLabel(pairKey);
+          pt.supportVerseText = cleanQuote(pTxt).slice(0, 290);
+        }
+      }
+      // Break exposition + application into crisp bold-labeled pulpit bullets
+      if (!pt.bullets || !pt.bullets.length) {
+        var sentences = splitSentencesSafe(pt.exposition);
+        var bullets = [];
+        var labels = ['Core Truth', 'Scripture Connection', 'Key Insight'];
+        if (sentences.length >= 2) {
+          bullets.push({ label: labels[0], text: cleanQuote(sentences[0]) });
+          bullets.push({ label: labels[1], text: cleanQuote(sentences.slice(1).join(' ')) });
+        } else if (sentences.length === 1) {
+          bullets.push({ label: labels[0], text: cleanQuote(sentences[0]) });
+        }
+        if (pt.application) {
+          bullets.push({ label: 'Life Application', text: cleanQuote(pt.application) });
+        }
+        pt.bullets = bullets;
+      }
+    });
+
+    sermon.introTitle = sermon.introTitle || ('Introduction: Entering ' + (sermon.primaryRefLabel || 'the Passage'));
+    if (!sermon.introBullets || !sermon.introBullets.length) {
+      var introSents = splitSentencesSafe(sermon.introduction).map(function (s) { return s.replace(/^["'\u201C\u201D]+\s*/, ''); });
+      sermon.introBullets = [];
+      if (introSents.length >= 2) {
+        sermon.introBullets.push({ label: 'Context & Setting', text: cleanQuote(introSents[0]) });
+        sermon.introBullets.push({ label: 'Transition', text: cleanQuote(introSents.slice(1).join(' ')) });
+      } else if (introSents.length === 1) {
+        sermon.introBullets.push({ label: 'Context & Setting', text: cleanQuote(introSents[0]) });
+      }
+    }
+
+    // Closing Scripture block + titled conclusion bullets
+    var closeKey = supportKeys.find(function (rk) { return !usedSup[rk] && rk !== sermon.primaryRefKey; });
+    if (closeKey) {
+      var cTxt = getVerseText(closeKey, userImports, preferNiv);
+      if (cTxt) {
+        sermon.conclusionRefLabel = formatRefLabel(closeKey);
+        sermon.conclusionVerseText = cleanQuote(cTxt).slice(0, 290);
+      }
+    }
+    sermon.conclusionTitle = sermon.conclusionTitle || 'Conclusion: Our Response';
+    if (!sermon.conclusionBullets || !sermon.conclusionBullets.length) {
+      sermon.conclusionBullets = [
+        { label: 'Summary Verdict', text: cleanQuote(sermon.bigIdea || sermon.conclusion) },
+        { label: 'Call to Worship', text: 'Bow before Christ today in grateful surrender—letting ' + (sermon.primaryRefLabel || 'this Word') + ' anchor your trust and awe.' },
+        { label: 'Call to Action', text: (sermon.actionSteps && sermon.actionSteps[0]) ? cleanQuote(sermon.actionSteps[0]) : 'Live out this passage intentionally in your home, church, and daily work this week.' }
+      ];
+    }
+
+    // Pacing overview table rows
+    var tableRows = [
+      { movement: sermon.introTitle, scripture: sermon.primaryRefLabel || '', pacing: schedule.intro + ' min' }
+    ];
+    pts.forEach(function (pt, idx) {
+      var cleanTitle = String(pt.title || ('Point ' + (idx + 1))).replace(/^\d+\.\s*/, '');
+      var sc = (pt.refLabel || '') + (pt.supportRefLabel ? '; ' + pt.supportRefLabel : '');
+      tableRows.push({ movement: (idx + 1) + '. ' + cleanTitle, scripture: sc, pacing: pt.minutes + ' min' });
+    });
+    tableRows.push({
+      movement: sermon.conclusionTitle,
+      scripture: sermon.conclusionRefLabel || sermon.primaryRefLabel || '',
+      pacing: schedule.concl + ' min'
+    });
+
+    sermon.pacing = {
+      totalMinutes: schedule.total,
+      introMin: schedule.intro,
+      pointMin: schedule.pt,
+      conclusionMin: schedule.concl,
+      tableRows: tableRows
+    };
+    return sermon;
+  }
+
   /* ==================== MAIN ENTRY: WORD, PHRASE, TOPIC, OR PASSAGE ==================== */
   function generateSermon(options) {
+    var s = generateSermonCore(options);
+    return enrichWithModelFormat(s, options.length || 'standard', options.userImports || {}, !!options.preferNiv);
+  }
+
+  function generateSermonCore(options) {
     var query = (options.query || '').trim() || 'Grace';
     var style = options.style || 'Expository';
     var lengthKey = options.length || 'standard';

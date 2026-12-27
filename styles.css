@@ -860,6 +860,91 @@ mark.hit { background: var(--gold-soft); color: var(--accent); font-weight: 700;
 .editable:focus { background: var(--gold-soft); }
 .ms-notes-box { width: 100%; font-family: var(--font-sans); margin-top: 6px; }
 
+/* Model-Format 30-Minute Sermon Outline Preview */
+.model-banner {
+  border-top: none;
+  border-bottom: 2.5px solid var(--accent);
+  padding: 2px 0 12px;
+  margin-bottom: 16px;
+}
+.ms-inline-meta {
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  margin: 4px 0 0;
+}
+.ms-sep { color: var(--border-strong); margin: 0 5px; }
+.ms-table-wrap { overflow-x: auto; margin-bottom: 16px; }
+.ms-pacing-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-sans);
+  font-size: 0.84rem;
+}
+.ms-pacing-table thead th {
+  background: var(--accent);
+  color: #fff;
+  text-align: left;
+  padding: 8px 11px;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+.ms-pacing-table tbody td {
+  padding: 8px 11px;
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.ms-pacing-table tbody tr:nth-child(even) td { background: var(--surface-alt); }
+.ms-pt-script { color: var(--text-muted) !important; }
+.ms-pt-min { color: var(--accent) !important; font-weight: 700; white-space: nowrap; }
+.ms-move-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 5px;
+  margin-bottom: 10px;
+}
+.ms-move-head h3 {
+  border-bottom: none;
+  padding-bottom: 0;
+  margin: 0;
+}
+.ms-min-label {
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.ms-quote-stack {
+  border-left: 2.5px solid var(--border-strong);
+  padding: 3px 0 4px 14px;
+  margin: 8px 0 12px 4px;
+}
+.ms-quote-ref {
+  font-family: var(--font-sans);
+  font-size: 0.77rem;
+  font-weight: 700;
+  color: var(--accent);
+  margin-bottom: 2px;
+}
+.ms-quote-txt {
+  font-style: italic;
+  color: var(--text-secondary);
+  font-size: 0.94rem;
+  line-height: 1.55;
+}
+.ms-model-bullets {
+  margin: 8px 0 6px;
+  padding-left: 20px;
+}
+.ms-model-bullets li {
+  margin-bottom: 7px;
+  line-height: 1.58;
+}
+
 /* ==================== TAB 4: LIBRARY ==================== */
 .header-btn-group { display: flex; gap: 8px; }
 .library-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; align-items: start; }
