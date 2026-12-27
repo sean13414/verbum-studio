@@ -1,5 +1,5 @@
 /* Verbum Studio — Offline-First Service Worker (iOS Safari & Android Chrome PWA) */
-const CACHE_NAME = 'verbum-studio-v13';
+const CACHE_NAME = 'verbum-studio-v14';
 
 const CORE_ASSETS = [
   './',

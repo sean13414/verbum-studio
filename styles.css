@@ -754,35 +754,40 @@ input:focus, select:focus, textarea:focus {
 }
 .commentary-tabs {
   display: flex;
-  flex-wrap: nowrap;
-  overflow-x: auto;
+  flex-wrap: wrap;
+  flex-shrink: 0;
   gap: 4px;
-  padding: 8px 8px 7px;
+  padding: 9px 9px 8px;
   background: var(--surface-alt);
   border-bottom: 1px solid var(--border);
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: thin;
+  overflow: visible;
 }
 .c-tab {
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 0.74rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 0.72rem;
   font-weight: 700;
-  padding: 5px 9px;
-  border-radius: 5px;
+  padding: 5px 8px;
+  border-radius: 6px;
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
 }
-.c-tab:hover { color: var(--text); background: var(--surface); }
+.c-tab:hover { color: var(--accent); border-color: var(--accent); }
 .c-tab.active {
-  background: var(--surface);
-  color: var(--accent);
-  border-color: var(--border);
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
   box-shadow: var(--shadow-sm);
 }
-.commentary-content { padding: 14px 16px; overflow-y: auto; flex: 1; font-size: 0.88rem; }
+.commentary-content {
+  padding: 14px 16px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  font-size: 0.88rem;
+}
 .comm-head { margin-bottom: 10px; }
 .comm-head h4 { margin: 0 0 4px; font-family: var(--font-serif); font-size: 1rem; }
 .comm-overview {
@@ -1359,13 +1364,17 @@ html {
   .study-commentary.drawer-open { transform: translateY(0); }
   .commentary-tabs {
     flex-wrap: nowrap;
+    flex-shrink: 0;
+    min-height: 52px;
+    align-items: center;
     overflow-x: auto;
+    overflow-y: hidden;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
   }
   .commentary-tabs::-webkit-scrollbar { display: none; }
-  .c-tab { flex-shrink: 0; padding: 6px 11px; font-size: 0.78rem; }
-  .drawer-handle-row { display: flex; }
+  .c-tab { flex-shrink: 0; padding: 6px 11px; font-size: 0.78rem; min-height: 36px; }
+  .drawer-handle-row { display: flex; flex-shrink: 0; }
 
   /* Verse action bar floats cleanly above bottom nav */
   .verse-action-bar {
