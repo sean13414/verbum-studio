@@ -40,6 +40,30 @@
     return trans === 'TEL_IRV' || trans === 'TEL_OTSA' || trans === 'TEL_WP' || trans === 'PARALLEL_TE';
   }
 
+  /* Clean legacy OCR/encoding quirks common in older Telugu texts (e.g., tel_wp) */
+  function cleanTeluguText(raw) {
+    if (!raw) return '';
+    return String(raw)
+      // Remove invisible ZWNJ/ZWJ breaking Telugu consonant conjuncts (e.g. అమ్‌మ -> అమ్మ)
+      .replace(/([\u0C15-\u0C39]\u0C4D)[\u200C\u200D\uFEFF]+([\u0C15-\u0C39])/g, '$1$2')
+      // Join virama split by accidental space (e.g. అమ్‌మ నాదాబు -> అమ్మనాదాబు)
+      .replace(/([\u0C15-\u0C39]\u0C4D)\s+([\u0C15-\u0C39])/g, '$1$2')
+      // Remove stray single 'ఒ' artifact immediately following comma/semicolon (e.g. కనెను,ఒ ఎస్రోము -> కనెను, ఎస్రోము)
+      .replace(/([,;:])\s*ఒ\s+/g, '$1 ')
+      // Ensure clean spacing after Telugu/ASCII commas & semicolons
+      .replace(/([,;:])([\u0C00-\u0C7FA-Za-z])/g, '$1 $2')
+      // Common broken Biblical name spellings from legacy Telugu encodings
+      .replace(/అరా\s+మును/g, 'అరామును')
+      .replace(/అమ్+ీ\s+నాదాబు/g, 'అమ్మీనాదాబు')
+      .replace(/అమ్+నాదాబు/g, 'అమ్మీనాదాబు')
+      .replace(/అమ్మీ\s+నాదాబు/g, 'అమ్మీనాదాబు')
+      .replace(/అమ్మ\s+నాదాబు/g, 'అమ్మీనాదాబు')
+      .replace(/అమీ్నదాబు|అమ్మనాదాబు/g, 'అమ్మీనాదాబు')
+      .replace(/సల్\s+మోను/g, 'సల్మోను')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
   function getCachedTeluguChapter(transId, chKey) {
     var slot = state.userImports && state.userImports.full_telugu;
     return (slot && slot[transId + '|' + chKey]) || null;
@@ -67,7 +91,7 @@
             if (p && typeof p === 'object' && p.text) return p.text;
             return '';
           }).join(' ').replace(/\s+/g, ' ').trim();
-          if (txt) verses[String(item.number)] = txt;
+          if (txt) verses[String(item.number)] = cleanTeluguText(txt);
         });
         if (!Object.keys(verses).length) throw new Error('No verses returned');
         if (!state.userImports.full_telugu) state.userImports.full_telugu = {};
@@ -345,8 +369,19 @@
     if (teluguMode) {
       if (telData) {
         notice.classList.remove('hidden');
-        notice.innerHTML = '<span>Showing <strong>' + escapeHtml(telMeta.label) + '</strong> (' + Object.keys(telData.verses).length + ' verses, cached offline).</span>' +
-          '<span class="muted-sm">Use A+ / A- at top for big print.</span>';
+        if (state.translation === 'TEL_WP') {
+          notice.innerHTML = '<span>Showing <strong>' + escapeHtml(telMeta.label) + '</strong> (' + Object.keys(telData.verses).length + ' verses, auto-cleaned). <em>Tip:</em> older Wordproject text has rare source quirks.</span>' +
+            '<button type="button" id="switchCleanIrvBtn" class="btn-chip accent">Switch to IRV (Clean)</button>';
+          var swIrv = $('switchCleanIrvBtn');
+          if (swIrv) swIrv.addEventListener('click', function () {
+            state.translation = 'TEL_IRV';
+            saveState();
+            renderReader();
+          });
+        } else {
+          notice.innerHTML = '<span>Showing <strong>' + escapeHtml(telMeta.label) + '</strong> (' + Object.keys(telData.verses).length + ' verses, cached offline).</span>' +
+            '<span class="muted-sm">Use A+ / A- at top for big print.</span>';
+        }
       } else if (telCacheKey && pendingTeluguFetches[telCacheKey]) {
         notice.classList.remove('hidden');
         notice.innerHTML = '<span>Loading <strong>' + escapeHtml(telMeta.label) + '</strong> for ' + escapeHtml(meta.name + ' ' + state.currentChapter) + '…</span>';
@@ -420,7 +455,12 @@
     }
 
     var kjvVerses = (chData && chData.verses) || {};
-    var telVerses = (telData && telData.verses) || {};
+    var telVerses = {};
+    if (telData && telData.verses) {
+      Object.keys(telData.verses).forEach(function (vn) {
+        telVerses[vn] = cleanTeluguText(telData.verses[vn]);
+      });
+    }
     var verseNums = Array.from(new Set(
       Object.keys(kjvVerses)
         .concat(nivVerses ? Object.keys(nivVerses) : [])
