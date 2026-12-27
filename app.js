@@ -27,6 +27,7 @@
   var failedFetches = {};
   var pendingTeluguFetches = {};
   var failedTeluguFetches = {};
+  var expandedTruncVerses = {};
   var idbHydrated = false;
 
   var TELUGU_TRANSLATIONS = {
@@ -40,30 +41,110 @@
     return trans === 'TEL_IRV' || trans === 'TEL_OTSA' || trans === 'TEL_WP' || trans === 'PARALLEL_TE';
   }
 
-  /* Universal Telugu Unicode normalizer fixing legacy encoding quirks (e.g., tel_wp) */
+  /* Universal Telugu Unicode normalizer fixing legacy encoding quirks (e.g., tel_wp Classic) */
   function cleanTeluguText(raw) {
     if (!raw) return '';
-    return String(raw)
-      // 1. Strip invisible zero-width spaces/joiners (U+200B, U+200C, U+200D, BOM)
-      .replace(/[\u200B\u200C\u200D\uFEFF]/g, '')
-      // 2. Rejoin orphaned Telugu dependent vowel signs separated by space (e.g. "న ాదాబును" -> "నాదాబును")
-      .replace(/\s+([\u0C3E-\u0C4C\u0C55\u0C56\u0C01-\u0C03])/g, '$1')
-      // 3. Reorder backwards vowel-sign-before-conjunct-virama (e.g. "మీ్మ" -> "మ్మీ", universal fix!)
-      .replace(/([\u0C15-\u0C39])([\u0C3E-\u0C4C\u0C55\u0C56])(\u0C4D[\u0C15-\u0C39])/g, '$1$3$2')
-      // 4. Join virama split by accidental space (e.g. "మ్ మ" -> "మ్మ")
+    var s = String(raw)
+      // 1. Strip invisible zero-width spaces/joiners & soft hyphens (U+200B, U+200C, U+200D, U+FEFF, U+00AD)
+      .replace(/[\u200B\u200C\u200D\uFEFF\u00AD]/g, '')
+      // 2. Rejoin orphaned Telugu dependent vowel signs / anusvara / visarga separated by space
+      .replace(/\s+([\u0C01-\u0C03\u0C3E-\u0C4C\u0C55\u0C56])/g, '$1');
+    // 3. Reorder backwards vowel-sign-before-conjunct-virama (twice for stacked clusters; e.g. "మీ్మ"->"మ్మీ", "మి్మ"->"మ్మి")
+    for (var pass = 0; pass < 2; pass++) {
+      s = s.replace(/([\u0C15-\u0C39])([\u0C3E-\u0C4C\u0C55\u0C56])(\u0C4D[\u0C15-\u0C39])/g, '$1$3$2');
+    }
+    return s
+      // 4. Fix legacy font-split double vowel corruption (e.g. "తివిు" -> "తిమి", "వీు" -> "మీ")
+      .replace(/\u0C35\u0C3F\u0C41/g, '\u0C2E\u0C3F')
+      .replace(/\u0C35\u0C40\u0C41/g, '\u0C2E\u0C40')
+      // 5. Fix verified mojibake word in JHN 3:4 ("గర్బ éమందు" -> "గర్భమందు")
+      .replace(/గర్బ\s*é\s*మందు/g, 'గర్భమందు')
+      // 6. Join virama split by accidental space (e.g. "మ్ మ" -> "మ్మ")
       .replace(/([\u0C15-\u0C39]\u0C4D)\s+([\u0C15-\u0C39])/g, '$1$2')
-      // 5. Remove stray single 'ఒ' artifact immediately following comma/semicolon (e.g. "కనెను,ఒ " -> "కనెను, ")
+      // 7. Strip stray embedded footnote digits glued to Telugu letters/marks (e.g. "యేసు2"->"యేసు", "మీద1"->"మీద")
+      .replace(/([\u0C00-\u0C7F])\d+/g, '$1')
+      // 8. Remove stray single 'ఒ' artifact immediately following comma/semicolon/colon (e.g. "కనెను,ఒ "->"కనెను, ")
       .replace(/([,;:])\s*ఒ\s+/g, '$1 ')
-      // 6. Ensure clean spacing after commas/semicolons
-      .replace(/([,;:])([\u0C00-\u0C7FA-Za-z])/g, '$1 $2')
-      // 7. Rejoin known split biblical names (preserving traditional BSI "నయస్సోనును")
+      // 9. Remove stray space before punctuation (e.g. after stripping inline {noteId} objects)
+      .replace(/\s+([,;:.!?])/g, '$1')
+      // 10. Ensure clean spacing after punctuation (incl. before opening curly quotes “ ‘)
+      .replace(/([,;:])([\u0C00-\u0C7FA-Za-z“‘])/g, '$1 $2')
+      .replace(/([.?!])([\u0C00-\u0C7F“‘])/g, '$1 $2')
+      // 11. Ensure space after closing curly double quote before Telugu word (e.g. "”అన్నాడు."->"” అన్నాడు.")
+      .replace(/”([\u0C00-\u0C7F])/g, '” $1')
+      // 12. Restore collapsed word boundaries observed in Classic Telugu (tel_wp)
+      .replace(/వచ్చిబోధకుడా/g, 'వచ్చి బోధకుడా')
+      .replace(/నీకొదేముముసలివాడైన/g, 'నీకొదేము ముసలివాడైన')
+      .replace(/చెప్పునదేమనగాతన/g, 'చెప్పునదేమనగా తన')
+      .replace(/చెప్పునదేమనగాఎంతమాత్రము/g, 'చెప్పునదేమనగా ఎంతమాత్రము')
+      .replace(/నడువకపాపుల/g, 'నడువక పాపుల')
+      .replace(/సింహాసనాసీనుడైయున్నవాడుఇదిగో/g, 'సింహాసనాసీనుడైయున్నవాడు ఇదిగో')
+      .replace(/అప్పుడుఇదిగో/g, 'అప్పుడు ఇదిగో')
+      .replace(/దేవుడుచూచెను/g, 'దేవుడు చూచెను')
+      .replace(/ఎట్లనగామీరు/g, 'ఎట్లనగా మీరు')
+      // 13. Rejoin verified PDF line-break word splits & biblical names (preserving traditional BSI "నయస్సోనును")
       .replace(/అరా\s+మును/g, 'అరామును')
       .replace(/అమ్మీ\s+నాదాబు/g, 'అమ్మీనాదాబు')
       .replace(/అమ్మ\s+నాదాబు/g, 'అమ్మీనాదాబు')
       .replace(/అమ్మనాదాబు/g, 'అమ్మీనాదాబు')
       .replace(/సల్\s+మోను/g, 'సల్మోను')
+      .replace(/యెహోషా\s+పాతు/g, 'యెహోషాపాతు')
+      .replace(/షయల్తీ\s+యేలు/g, 'షయల్తీయేలు')
+      .replace(/ఎల్యా\s+కీము/g, 'ఎల్యాకీము')
+      .replace(/యాకో\s+బు/g, 'యాకోబు')
+      .replace(/తరము\s+లన్నియు/g, 'తరములన్నియు')
+      .replace(/పదు\s+నాలుగు/g, 'పదునాలుగు')
+      .replace(/మొదలు\s+కొని/g, 'మొదలుకొని')
+      .replace(/ద్వేషిం\s+చును/g, 'ద్వేషించును')
+      .replace(/వెలు\s+గిచ్చుటకును/g, 'వెలుగిచ్చుటకును')
+      .replace(/సమృ\s+ద్ధిగా/g, 'సమృద్ధిగా')
+      .replace(/ఆశీర్వ\s+దించెను/g, 'ఆశీర్వదించెను')
+      .replace(/అస్తమయ\s+మును/g, 'అస్తమయమును')
+      .replace(/ప్రకార\s+మాయెను/g, 'ప్రకారమాయెను')
+      .replace(/వృక్ష\s+మును/g, 'వృక్షమును')
+      .replace(/నామ\s+మును/g, 'నామమును')
+      .replace(/పరీక్షించుట\s+కును/g, 'పరీక్షించుటకును')
+      .replace(/పట్టుకొం\s+దురు/g, 'పట్టుకొందురు')
+      .replace(/కాపా\s+డును/g, 'కాపాడును')
+      .replace(/ప్రాణ\s+మును/g, 'ప్రాణమును')
+      .replace(/చేర్చు\s+కొనుటక/g, 'చేర్చుకొనుటక')
+      .replace(/కుమా\s+రుని/g, 'కుమారుని')
+      .replace(/యెరూష\s+లేము/g, 'యెరూషలేము')
+      .replace(/సహో\s+దరుని/g, 'సహోదరుని')
+      .replace(/కాచుకొను\s+చుండగా/g, 'కాచుకొనుచుండగా')
+      .replace(/కృపాసత్యసంపూర్ణు\s+డుగా/g, 'కృపాసత్యసంపూర్ణుడుగా')
+      .replace(/బోధ\s+కుడవని/g, 'బోధకుడవని')
+      .replace(/మే\s+మెరుగుదుము/g, 'మేమెరుగుదుము')
+      .replace(/మాంత్రి\s+కులును/g, 'మాంత్రికులును')
+      .replace(/ఇశ్రా\s+యేలీయుల/g, 'ఇశ్రాయేలీయుల')
+      .replace(/సర్వాధి\s+కారియైన/g, 'సర్వాధికారియైన')
+      .replace(/గుమ్మము\s+లున్నవి/g, 'గుమ్మములున్నవి')
+      .replace(/సువర్ణల\s+శునీయము/g, 'సువర్ణలశునీయము')
+      .replace(/సంపా\s+దించిన/g, 'సంపాదించిన')
+      .replace(/మహా\s+సభకు/g, 'మహాసభకు')
+      .replace(/తోడన\s+వద్దు/g, 'తోడనవద్దు')
+      .replace(/రక్షించు\s+ను/g, 'రక్షించును')
+      .replace(/సమస్తవంశ\s+ములు/g, 'సమస్తవంశములు')
+      .replace(/వ్యాధి\s+ననుభవించినవాడు\s+గాను/g, 'వ్యాధి ననుభవించినవాడుగాను')
       .replace(/\s+/g, ' ')
       .trim();
+  }
+
+  /* High-confidence detector for upstream truncated verses in Classic Telugu (tel_wp) */
+  function isTeluguWpTruncated(text) {
+    if (!text) return false;
+    var t = String(text).trim();
+    if (!t) return false;
+    // Ends in stray Latin-1 mojibake (e.g., JHN 3:2 "సూచకక్రి¸")
+    if (/[\u0080-\u00A8\u00AA-\u00AF\u00B2-\u00B8\u00BC-\u00FF]$/.test(t)) return true;
+    // Ends with bare virama (never a complete Telugu verse)
+    if (/\u0C4D$/.test(t)) return true;
+    // Ends with verified mid-word cut-offs from tel_wp
+    if (/(కొనుటక|బలిపీఠవ|రప్పించుచు|సూచకక్రి)$/.test(t)) return true;
+    // Ends with a dangling 1-syllable Telugu consonant fragment after space (e.g. " దె", " చె", " చూ")
+    var m = t.match(/\s([\u0C15-\u0C39][\u0C3E-\u0C4C]?)$/);
+    if (m && !/^(రా|పో|నీ|నా|మీ|లే|యే|తో|లో)$/.test(m[1])) return true;
+    return false;
   }
 
   function getCachedTeluguChapter(transId, chKey) {
@@ -372,7 +453,14 @@
       if (telData) {
         notice.classList.remove('hidden');
         if (state.translation === 'TEL_WP') {
-          notice.innerHTML = '<span>Showing <strong>' + escapeHtml(telMeta.label) + '</strong> (' + Object.keys(telData.verses).length + ' verses, auto-cleaned). <em>Tip:</em> older Wordproject text has rare source quirks.</span>' +
+          var wpTruncCount = 0;
+          Object.keys(telData.verses || {}).forEach(function (vn) {
+            if (isTeluguWpTruncated(cleanTeluguText(telData.verses[vn]))) wpTruncCount++;
+          });
+          var truncNote = wpTruncCount > 0
+            ? ' &middot; <strong>' + wpTruncCount + ' incomplete</strong> in source (tap badge to compare IRV).'
+            : '.';
+          notice.innerHTML = '<span>Showing <strong>' + escapeHtml(telMeta.label) + '</strong> (' + Object.keys(telData.verses).length + ' verses, auto-cleaned' + truncNote + ')</span>' +
             '<button type="button" id="switchCleanIrvBtn" class="btn-chip accent">Switch to IRV (Clean)</button>';
           var swIrv = $('switchCleanIrvBtn');
           if (swIrv) swIrv.addEventListener('click', function () {
@@ -499,13 +587,31 @@
       });
     } else {
       var activeMap = teluguMode ? telVerses : ((state.translation === 'NIV' && nivVerses) ? nivVerses : kjvVerses);
+      var irvCompareData = (state.translation === 'TEL_WP') ? getCachedTeluguChapter('tel_irv', chKey) : null;
+      var irvCompareKey = 'tel_irv|' + chKey;
       verseNums.forEach(function (v) {
         if (!activeMap[v]) return;
         var rKey = chKey + ':' + v;
         var cls = verseRowClass(rKey, v);
         var flags = verseFlagsHtml(rKey);
         var chk = selectMode ? '<span class="select-check" aria-hidden="true">&#10003;</span>' : '';
-        html += '<div class="verse-row' + cls + '" data-v="' + v + '">' + chk + '<span class="verse-num">' + v + '</span>' + escapeHtml(activeMap[v]) + flags + '</div>';
+        var truncBadge = '';
+        var compareBox = '';
+        if (state.translation === 'TEL_WP' && isTeluguWpTruncated(activeMap[v])) {
+          var isExp = !!expandedTruncVerses[rKey];
+          truncBadge = ' <button type="button" class="verse-trunc-badge" data-trunc-key="' + escapeHtml(rKey) + '" title="Truncated in upstream Wordproject source — tap to compare IRV 2019">' +
+            (isExp ? 'Hide IRV' : '&#9888; Incomplete &middot; Compare IRV') + '</button>';
+          if (isExp) {
+            if (irvCompareData && irvCompareData.verses && irvCompareData.verses[v]) {
+              compareBox = '<div class="verse-irv-compare telugu-text"><strong>IRV 2019 (complete reference):</strong> ' + escapeHtml(cleanTeluguText(irvCompareData.verses[v])) + '</div>';
+            } else if (pendingTeluguFetches[irvCompareKey]) {
+              compareBox = '<div class="verse-irv-compare">Loading IRV 2019 verse for comparison&hellip;</div>';
+            } else if (failedTeluguFetches[irvCompareKey]) {
+              compareBox = '<div class="verse-irv-compare">Could not load IRV 2019 right now (' + escapeHtml(failedTeluguFetches[irvCompareKey]) + ').</div>';
+            }
+          }
+        }
+        html += '<div class="verse-row' + cls + '" data-v="' + v + '">' + chk + '<span class="verse-num">' + v + '</span>' + escapeHtml(activeMap[v]) + flags + truncBadge + compareBox + '</div>';
       });
     }
     if (chData && chData.note) {
@@ -513,6 +619,17 @@
     }
 
     body.innerHTML = html;
+    body.querySelectorAll('.verse-trunc-badge').forEach(function (btn) {
+      btn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var tk = btn.dataset.truncKey;
+        expandedTruncVerses[tk] = !expandedTruncVerses[tk];
+        if (expandedTruncVerses[tk] && !getCachedTeluguChapter('tel_irv', chKey) && !pendingTeluguFetches['tel_irv|' + chKey]) {
+          fetchTeluguChapterOnline('tel_irv', meta, state.currentChapter, false);
+        }
+        renderReader();
+      });
+    });
     body.querySelectorAll('.verse-row').forEach(function (row) {
       row.addEventListener('click', function (ev) {
         if (ev.target && ev.target.classList && ev.target.classList.contains('verse-xref-badge')) {
