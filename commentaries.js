@@ -39,6 +39,62 @@ window.COMMENTARY_META = {
     status: 'Copyrighted — Original Literary Notes + Import Slot',
     licenseType: 'licensed-slot',
     description: 'The modern Expositor’s Bible Commentary (Zondervan) is copyrighted and not bundled. This panel provides original literary-structural and theological study notes, plus an import slot for licensed text.'
+  },
+  adamClarke: {
+    id: 'adamClarke',
+    name: 'Adam Clarke',
+    fullName: 'Adam Clarke’s Commentary & Critical Notes',
+    status: 'Public Domain (Full Edition via HelloAO API)',
+    licenseType: 'public-domain',
+    description: 'Classic scholarly commentary celebrated for Hebrew/Greek linguistic insights, ancient Near Eastern background, and devotional warmth.'
+  },
+  johnGill: {
+    id: 'johnGill',
+    name: 'John Gill',
+    fullName: 'John Gill’s Exposition of the Entire Bible',
+    status: 'Public Domain (Full Edition via HelloAO API)',
+    licenseType: 'public-domain',
+    description: 'Exhaustive verse-by-verse and phrase-by-phrase exposition noted for deep rabbinic, historical, and doctrinal thoroughness.'
+  },
+  johnCalvin: {
+    id: 'johnCalvin',
+    name: 'John Calvin',
+    fullName: 'John Calvin’s Commentaries',
+    status: 'Public Domain (Full Edition via HelloAO API)',
+    licenseType: 'public-domain',
+    description: 'Landmark Reformation exposition prized for clarity, brevity, grammatical-historical rigor, and pastoral focus on Christ.'
+  },
+  keilDelitzsch: {
+    id: 'keilDelitzsch',
+    name: 'Keil & Delitzsch',
+    fullName: 'Keil & Delitzsch Old Testament Commentary',
+    status: 'Public Domain — Old Testament (via HelloAO API)',
+    licenseType: 'public-domain',
+    description: 'Renowned 19th-century Hebrew-philological and theological commentary covering the Old Testament.'
+  },
+  barnes: {
+    id: 'barnes',
+    name: 'Barnes’ NT Notes',
+    fullName: 'Albert Barnes’ Notes on the New Testament',
+    status: 'Public Domain — New Testament (via HelloAO API)',
+    licenseType: 'public-domain',
+    description: 'Clear, accessible, practical verse-by-verse New Testament commentary written for pastors, teachers, and everyday Bible readers.'
+  },
+  scofield: {
+    id: 'scofield',
+    name: 'Scofield (1917)',
+    fullName: 'Scofield Reference Notes (1917 Edition)',
+    status: 'Public Domain (Full Edition via HelloAO API)',
+    licenseType: 'public-domain',
+    description: 'Classic 1917 public-domain reference study notes featuring concise outlines, thematic summaries, and dispensational cross-references.'
+  },
+  tsk: {
+    id: 'tsk',
+    name: 'TSK',
+    fullName: 'Treasury of Scripture Knowledge (TSK)',
+    status: 'Public Domain (Full Edition via HelloAO API)',
+    licenseType: 'public-domain',
+    description: 'The classic exhaustive Scripture-interpreting-Scripture cross-reference treasury organized verse by verse.'
   }
 };
 
