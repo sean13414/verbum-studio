@@ -857,6 +857,11 @@
     currentSermon = sermon;
     renderSermonManuscript(sermon);
     toast('Sermon drafted! Edit inline or click Download PDF.');
+    if (window.innerWidth <= 1024 && $('sermonManuscript')) {
+      setTimeout(function () {
+        $('sermonManuscript').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    }
   }
 
   function handleEnhanceWithAI() {
@@ -1481,6 +1486,12 @@
       });
     });
     $('generateSermonBtn').addEventListener('click', handleGenerateSermon);
+    $('sermonQueryInput').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        handleGenerateSermon();
+      }
+    });
     $('generateWithAIBtn').addEventListener('click', handleEnhanceWithAI);
 
     $('downloadPdfBtn').addEventListener('click', function () {
