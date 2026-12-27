@@ -8,7 +8,7 @@
   var DB_NAME = 'verbum_studio_imports_v1';
   var DB_VERSION = 1;
   var STORE_NAME = 'slots';
-  var SLOTS = ['full_kjv', 'niv', 'jfb', 'matthewHenry', 'macarthur', 'expositors'];
+  var SLOTS = ['full_kjv', 'full_comm_cache', 'niv', 'jfb', 'matthewHenry', 'macarthur', 'expositors'];
   var dbPromise = null;
   var memoryFallback = {};
 

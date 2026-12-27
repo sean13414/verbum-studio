@@ -19,7 +19,7 @@
     notes: {},      // refKey -> { refLabel, text, updatedAt }
     savedSermons: [],
     onlineCache: {}, // chapterKey -> { bookId, book, chapter, translation, title, verses }
-    userImports: { full_kjv: {}, niv: {}, jfb: {}, matthewHenry: {}, macarthur: {}, expositors: {} },
+    userImports: { full_kjv: {}, full_comm_cache: {}, niv: {}, jfb: {}, matthewHenry: {}, macarthur: {}, expositors: {} },
     apiSettings: { apiBibleKey: '', apiBibleId: '', aiEndpoint: '', aiModel: 'gpt-4o-mini', aiKey: '' }
   };
 
@@ -67,7 +67,7 @@
     });
     return window.VERBUM_IDB.getAllSlots().then(function (idbSlots) {
       var migrations = [];
-      ['full_kjv', 'niv', 'jfb', 'matthewHenry', 'macarthur', 'expositors'].forEach(function (slot) {
+      ['full_kjv', 'full_comm_cache', 'niv', 'jfb', 'matthewHenry', 'macarthur', 'expositors'].forEach(function (slot) {
         var existing = idbSlots[slot] || {};
         var legacy = legacyImports[slot] || {};
         if (hasLegacy && Object.keys(legacy).length > 0 && Object.keys(existing).length === 0) {
@@ -376,7 +376,7 @@
         state.selectedVerse = vNum;
         renderReader();
         renderVerseActionBar();
-        if (state.activeCommentary === 'xref') renderCommentary();
+        if (state.activeCommentary === 'xref' || state.activeCommentary === 'jfb' || state.activeCommentary === 'matthewHenry') renderCommentary();
       });
     });
     renderVerseActionBar();
@@ -592,6 +592,88 @@
   }
 
   /* ==================== COMMENTARY & STUDY DESK ==================== */
+  var pendingCommFetches = {};
+  var failedCommFetches = {};
+  var commViewMode = 'full'; // 'full' | 'summary'
+  var activeClassicId = 'jamieson-fausset-brown';
+
+  var HELLOAO_CLASSICS = [
+    { id: 'adam-clarke', label: 'Adam Clarke Commentary' },
+    { id: 'john-gill', label: 'John Gill Bible Commentary' },
+    { id: 'john-calvin', label: 'John Calvin Commentaries' },
+    { id: 'keil-delitzsch', label: 'Keil & Delitzsch (OT)' },
+    { id: 'barnes', label: 'Barnes’ NT Notes' },
+    { id: 'scofield', label: 'Scofield Reference Notes (1917)' },
+    { id: 'tsk', label: 'Treasury of Scripture Knowledge' }
+  ];
+
+  /* Exact USFM 3-letter codes expected by bible.helloao.org */
+  function toUsfmCode(bookId) {
+    var overrides = { joe: 'JOL', nah: 'NAM' };
+    return overrides[bookId] || String(bookId || '').toUpperCase();
+  }
+
+  function commTabToHelloAoId(tab) {
+    if (tab === 'jfb') return 'jamieson-fausset-brown';
+    if (tab === 'matthewHenry') return 'matthew-henry';
+    return null;
+  }
+
+  function fetchOpenSourceCommentary(helloaoId, meta, chNum, userInitiated) {
+    var cacheKey = helloaoId + '|' + meta.id + ':' + chNum;
+    if (pendingCommFetches[cacheKey]) return;
+    pendingCommFetches[cacheKey] = true;
+    delete failedCommFetches[cacheKey];
+    if (userInitiated) toast('Loading full commentary for ' + meta.name + ' ' + chNum + '...');
+    renderCommentary();
+
+    var usfm = toUsfmCode(meta.id);
+    var url = 'https://bible.helloao.org/api/c/' + encodeURIComponent(helloaoId) + '/' + encodeURIComponent(usfm) + '/' + chNum + '.json';
+
+    fetch(url)
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(function (data) {
+        var ch = data && data.chapter;
+        if (!ch || (!ch.introduction && (!Array.isArray(ch.content) || !ch.content.length))) {
+          throw new Error('Empty commentary for this chapter');
+        }
+        var intro = '';
+        if (typeof ch.introduction === 'string') intro = ch.introduction.trim();
+        else if (Array.isArray(ch.introduction)) intro = ch.introduction.map(function (x) { return typeof x === 'string' ? x : (x.text || ''); }).join('\n').trim();
+
+        var entries = [];
+        (ch.content || []).forEach(function (item) {
+          if (!item || !item.content) return;
+          var txt = Array.isArray(item.content)
+            ? item.content.map(function (p) { return typeof p === 'string' ? p : (p && p.text ? p.text : ''); }).join('\n').trim()
+            : String(item.content || '').trim();
+          if (!txt) return;
+          entries.push({ number: item.number || null, text: txt });
+        });
+
+        if (!state.userImports.full_comm_cache) state.userImports.full_comm_cache = {};
+        state.userImports.full_comm_cache[cacheKey] = {
+          id: helloaoId,
+          name: (data.commentary && data.commentary.name) || helloaoId,
+          intro: intro,
+          entries: entries
+        };
+        Promise.resolve(window.VERBUM_IDB ? window.VERBUM_IDB.setSlot('full_comm_cache', state.userImports.full_comm_cache) : true);
+        delete pendingCommFetches[cacheKey];
+        if (state.currentBookId === meta.id && state.currentChapter === chNum) renderCommentary();
+        if (userInitiated) toast('Loaded full unabridged commentary (' + entries.length + ' sections)!');
+      })
+      .catch(function (err) {
+        delete pendingCommFetches[cacheKey];
+        failedCommFetches[cacheKey] = err.message || 'Unavailable';
+        if (state.currentBookId === meta.id && state.currentChapter === chNum) renderCommentary();
+        if (userInitiated) toast('Could not load commentary for this chapter (' + (err.message || 'offline') + ').');
+      });
+  }
+
   function renderCommentary() {
     var tab = state.activeCommentary;
     document.querySelectorAll('.c-tab').forEach(function (b) { b.classList.toggle('active', b.dataset.ctab === tab); });
@@ -615,13 +697,34 @@
     var cMeta = window.COMMENTARY_META[tab];
     var imported = state.userImports[tab] && state.userImports[tab][chKey];
     var bundled = (window.COMMENTARIES[chKey] || {})[tab];
-    var badgeClass = imported ? 'badge-imported' : (cMeta.licenseType === 'public-domain' ? 'badge-pd' : 'badge-licensed');
-    var badgeText = imported ? 'Your Imported Licensed Text' : cMeta.status;
+    var helloaoId = commTabToHelloAoId(tab);
+    var cacheKey = helloaoId ? (helloaoId + '|' + chKey) : null;
+    var fullCached = cacheKey && state.userImports.full_comm_cache && state.userImports.full_comm_cache[cacheKey];
+    var isClassicView = !!helloaoId;
+
+    var badgeClass = imported ? 'badge-imported' : (fullCached ? 'badge-pd' : (cMeta.licenseType === 'public-domain' ? 'badge-pd' : 'badge-licensed'));
+    var badgeText = imported ? 'Your Imported Licensed Text' : (fullCached ? 'Full Public-Domain Edition (Cached Offline)' : cMeta.status);
 
     var html = '<div class="comm-head">' +
       '<h4>' + escapeHtml(cMeta.fullName) + '</h4>' +
       '<span class="' + badgeClass + '">' + escapeHtml(badgeText) + '</span>' +
       '</div>';
+
+    // Controls for open-source full unabridged JFB & Matthew Henry
+    if (helloaoId && !imported) {
+      html += '<div class="comm-full-bar">' +
+        '<div style="display:flex;gap:5px;">' +
+        '<button type="button" class="btn-chip' + (commViewMode === 'full' ? ' accent' : '') + '" id="commModeFullBtn">Full Unabridged</button>' +
+        '<button type="button" class="btn-chip' + (commViewMode === 'summary' ? ' accent' : '') + '" id="commModeSumBtn">Concise Summary</button>' +
+        '</div>' +
+        (!fullCached ? '<button type="button" class="btn-chip" id="commReloadFullBtn">' + (pendingCommFetches[cacheKey] ? 'Loading...' : 'Load Full') + '</button>' : '') +
+        '</div>';
+    }
+
+    // Auto-fetch full unabridged commentary silently when online on JFB / Matthew Henry
+    if (helloaoId && !imported && commViewMode === 'full' && idbHydrated && !fullCached && !pendingCommFetches[cacheKey] && !failedCommFetches[cacheKey]) {
+      fetchOpenSourceCommentary(helloaoId, meta, state.currentChapter, false);
+    }
 
     if (imported) {
       var impText = typeof imported === 'string' ? imported : (imported.overview || JSON.stringify(imported, null, 2));
@@ -631,29 +734,113 @@
           html += '<div class="comm-note-card"><div class="comm-vref">Verse ' + escapeHtml(vr) + '</div><div>' + escapeHtml(imported.notes[vr]) + '</div></div>';
         });
       }
-    } else if (bundled) {
-      html += '<div class="comm-overview">' + escapeHtml(bundled.overview) + '</div>';
-      Object.keys(bundled.notes || {}).forEach(function (vr) {
-        html += '<div class="comm-note-card"><div class="comm-vref">Verse(s) ' + escapeHtml(vr) + '</div><div>' + escapeHtml(bundled.notes[vr]) + '</div></div>';
+    } else if (helloaoId && commViewMode === 'full' && fullCached) {
+      if (fullCached.intro) {
+        html += '<div class="comm-overview"><strong>Chapter Introduction</strong><div class="comm-full-text" style="margin-top:4px;">' + escapeHtml(fullCached.intro) + '</div></div>';
+      }
+      (fullCached.entries || []).forEach(function (en) {
+        var isActive = state.selectedVerse && en.number && Number(en.number) === Number(state.selectedVerse);
+        html += '<div class="comm-note-card' + (isActive ? ' active-verse-note' : '') + '">' +
+          (en.number ? '<div class="comm-vref">Verse ' + escapeHtml(en.number) + (isActive ? ' &bull; Selected' : '') + '</div>' : '') +
+          '<div class="comm-full-text">' + escapeHtml(en.text) + '</div></div>';
       });
     } else {
-      var angle = {
-        jfb: 'Historical & exegetical focus: examine who is speaking, the covenant setting in ' + meta.date + ', and how surrounding verses clarify the main idea.',
-        matthewHenry: 'Pastoral & devotional focus: pause to ask what this chapter teaches about God’s character, what sin to confess, and what mercy invites thankfulness.',
-        macarthur: 'Original expository synthesis: trace the primary theological theme (“' + meta.theme + '”) and cross-reference parallel passages before drawing application.',
-        expositors: 'Original literary synthesis: notice genre (' + meta.category + '), repeated keywords, and how ' + meta.name + ' fits inside the broader redemptive story.'
-      }[tab] || '';
-      html += '<div class="comm-overview">' +
-        '<strong>' + escapeHtml(meta.name + ' ' + state.currentChapter) + ' — Book Study Guide</strong><br/>' +
-        '<em>Theme:</em> ' + escapeHtml(meta.theme) + '<br/>' +
-        '<em>Author / Date / Genre:</em> ' + escapeHtml(meta.author + ' • ' + meta.date + ' • ' + meta.category) +
-        '<br/><br/>' + escapeHtml(angle) +
-        '</div>' +
-        '<p class="muted-sm">No verse-by-verse note is bundled for this specific chapter yet. Check the <strong>Cross-Refs</strong> &amp; <strong>Concordance</strong> tabs, or import full commentary JSON in <em>Sources &amp; Import</em>.</p>';
+      if (helloaoId && commViewMode === 'full' && pendingCommFetches[cacheKey]) {
+        html += '<p class="muted-sm" style="margin-bottom:8px;"><em>Loading full unabridged ' + escapeHtml(cMeta.name) + ' commentary from bible.helloao.org…</em></p>';
+      } else if (helloaoId && commViewMode === 'full' && failedCommFetches[cacheKey]) {
+        html += '<p class="muted-sm" style="margin-bottom:8px;"><em>Full online commentary unavailable (' + escapeHtml(failedCommFetches[cacheKey]) + ') — showing concise summary below.</em></p>';
+      }
+
+      if (bundled) {
+        html += '<div class="comm-overview">' + escapeHtml(bundled.overview) + '</div>';
+        Object.keys(bundled.notes || {}).forEach(function (vr) {
+          html += '<div class="comm-note-card"><div class="comm-vref">Verse(s) ' + escapeHtml(vr) + '</div><div>' + escapeHtml(bundled.notes[vr]) + '</div></div>';
+        });
+      } else {
+        var angle = {
+          jfb: 'Historical & exegetical focus: examine who is speaking, the covenant setting in ' + meta.date + ', and how surrounding verses clarify the main idea.',
+          matthewHenry: 'Pastoral & devotional focus: pause to ask what this chapter teaches about God’s character, what sin to confess, and what mercy invites thankfulness.',
+          macarthur: 'Original expository synthesis: trace the primary theological theme (“' + meta.theme + '”) and cross-reference parallel passages before drawing application.',
+          expositors: 'Original literary synthesis: notice genre (' + meta.category + '), repeated keywords, and how ' + meta.name + ' fits inside the broader redemptive story.'
+        }[tab] || '';
+        html += '<div class="comm-overview">' +
+          '<strong>' + escapeHtml(meta.name + ' ' + state.currentChapter) + ' — Book Study Guide</strong><br/>' +
+          '<em>Theme:</em> ' + escapeHtml(meta.theme) + '<br/>' +
+          '<em>Author / Date / Genre:</em> ' + escapeHtml(meta.author + ' • ' + meta.date + ' • ' + meta.category) +
+          '<br/><br/>' + escapeHtml(angle) +
+          '</div>';
+      }
     }
 
-    html += '<p class="comm-desc">' + escapeHtml(cMeta.description) + '</p>';
+    // Extra open-source classic commentaries picker (Adam Clarke, John Gill, Calvin, Keil-Delitzsch, Barnes, Scofield, TSK)
+    if (isClassicView) {
+      html += '<div class="classics-picker">' +
+        '<span class="muted-sm"><strong>More Classics:</strong></span>' +
+        '<select id="classicCommSelect">' +
+        HELLOAO_CLASSICS.map(function (cl) {
+          return '<option value="' + cl.id + '"' + (activeClassicId === cl.id ? ' selected' : '') + '>' + escapeHtml(cl.label) + '</option>';
+        }).join('') +
+        '</select>' +
+        '<button type="button" id="loadClassicCommBtn" class="btn-chip">Open</button>' +
+        '</div><div id="classicCommBox"></div>';
+    }
+
+    html += '<p class="comm-desc">' + escapeHtml(cMeta.description) + (helloaoId ? ' Full public-domain text powered by Free Use Bible API (bible.helloao.org) & cached offline in IndexedDB.' : '') + '</p>';
     container.innerHTML = html;
+
+    // Bind toggle & classic buttons
+    var mf = $('commModeFullBtn');
+    var ms = $('commModeSumBtn');
+    var mr = $('commReloadFullBtn');
+    if (mf) mf.addEventListener('click', function () { commViewMode = 'full'; renderCommentary(); });
+    if (ms) ms.addEventListener('click', function () { commViewMode = 'summary'; renderCommentary(); });
+    if (mr) mr.addEventListener('click', function () { if (helloaoId) fetchOpenSourceCommentary(helloaoId, meta, state.currentChapter, true); });
+
+    var clSel = $('classicCommSelect');
+    var clBtn = $('loadClassicCommBtn');
+    if (clSel && clBtn) {
+      clSel.addEventListener('change', function () { activeClassicId = clSel.value; });
+      clBtn.addEventListener('click', function () {
+        var cid = clSel.value;
+        activeClassicId = cid;
+        var ck = cid + '|' + chKey;
+        var box = $('classicCommBox');
+        var existing = state.userImports.full_comm_cache && state.userImports.full_comm_cache[ck];
+        if (existing) {
+          renderClassicIntoBox(box, existing);
+        } else {
+          box.innerHTML = '<p class="muted-sm" style="margin-top:8px;">Loading ' + escapeHtml(cid) + ' for ' + escapeHtml(meta.name + ' ' + state.currentChapter) + '…</p>';
+          var usfm = toUsfmCode(meta.id);
+          fetch('https://bible.helloao.org/api/c/' + encodeURIComponent(cid) + '/' + encodeURIComponent(usfm) + '/' + state.currentChapter + '.json')
+            .then(function (r) { if (!r.ok) throw new Error('Not available for this book/chapter'); return r.json(); })
+            .then(function (data) {
+              var ch = data.chapter || {};
+              var entries = (ch.content || []).map(function (it) {
+                var t = Array.isArray(it.content) ? it.content.map(function (x) { return typeof x === 'string' ? x : (x.text || ''); }).join('\n').trim() : String(it.content || '').trim();
+                return t ? { number: it.number || null, text: t } : null;
+              }).filter(Boolean);
+              var rec = { id: cid, name: (data.commentary && data.commentary.name) || cid, intro: '', entries: entries };
+              if (!state.userImports.full_comm_cache) state.userImports.full_comm_cache = {};
+              state.userImports.full_comm_cache[ck] = rec;
+              Promise.resolve(window.VERBUM_IDB ? window.VERBUM_IDB.setSlot('full_comm_cache', state.userImports.full_comm_cache) : true);
+              renderClassicIntoBox(box, rec);
+            })
+            .catch(function (err) {
+              box.innerHTML = '<p class="muted-sm" style="margin-top:8px;">' + escapeHtml(err.message) + '</p>';
+            });
+        }
+      });
+    }
+  }
+
+  function renderClassicIntoBox(box, rec) {
+    if (!box || !rec) return;
+    var h = '<div class="comm-head" style="margin-top:12px;"><h4>' + escapeHtml(rec.name) + '</h4><span class="badge-pd">Public Domain (Cached)</span></div>';
+    (rec.entries || []).forEach(function (en) {
+      h += '<div class="comm-note-card">' + (en.number ? '<div class="comm-vref">Verse ' + escapeHtml(en.number) + '</div>' : '') +
+        '<div class="comm-full-text">' + escapeHtml(en.text) + '</div></div>';
+    });
+    box.innerHTML = h || '<p class="muted-sm">No notes in this chapter.</p>';
   }
 
   function renderChapterCrossRefs(chKey, container) {
